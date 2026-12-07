@@ -20,9 +20,9 @@
 #define NET_ID 0xBEEF
 
 // ---- buttons (set a pin to -1 if that button is not fitted) ----
-#define BTN_NURSE   3
-#define BTN_RESET   4
-#define BTN_EMER    5
+#define BTN_NURSE   3     // ATmega328P pin 5 (PD3) - nurse call button
+#define BTN_RESET   4     // ATmega328P pin 6 (PD4) - reset button
+#define BTN_EMER    5     // ATmega328P pin 11 (PD5) - emergency button
 #define DEBOUNCE_MS 40UL
 
 #define CODE_NURSE  0x12
