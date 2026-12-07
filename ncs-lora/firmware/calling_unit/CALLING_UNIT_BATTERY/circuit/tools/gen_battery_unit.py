@@ -216,6 +216,13 @@ BUTTONS = [("D7", "NURSE CALL", "NURSE 0x12"), ("D8", "EMERGENCY", "EMER 0x14"),
            ("A2", "CODE BLUE", "EXTRA2 0x16"), ("A4", "PANTRY", "EXTRA3 0x17"), ("D6", "RESET", "RESET 0x13")]
 
 
+DIP = {"VCC · AVCC": "7·20", "D3 · POWER HOLD": "5", "D7 · NURSE CALL": "13", "D8 · EMERGENCY": "14", "A2 · CODE BLUE": "25",
+       "A4 · PANTRY": "27", "D6 · RESET": "12", "GND": "8·22", "D10 · NSS": "16", "D13 · SCK": "19", "D11 · MOSI": "17",
+       "D12 · MISO": "18", "D9 · RST": "15", "D2 · DIO0": "4", "3V3": "", "GND ": "", "A0 · STICKER LED": "23",
+       "A5 · SIGNAL LED": "28"}
+RA02 = {"NSS": "15", "SCK": "12", "MOSI": "14", "MISO": "13", "RST": "4", "DIO0": "5", "3.3V": "3", "GND": "2"}
+
+
 def wiring():
     d = D(1900, 1330)
     d.frame("LoRa NURSE CALL — BATTERY CALLING UNIT: CIRCUIT DIAGRAM",
@@ -233,30 +240,32 @@ def wiring():
     # drain -> VIN
     VINY = 200
     d.wire([(610, RAIL), (MX-60, RAIL), (MX-60, VINY), (MX-30, VINY)], "pwr")
-    d.t(900, RAIL-10, "switched + → VIN (only while ON)", 12, "middle", "bold", NET["pwr"])
+    d.t(900, RAIL-10, "switched + → VCC (only while ON)", 12, "middle", "bold", NET["pwr"])
 
     # ---------------- MCU ----------------
     ROWS0 = 330; PITCH = 110
     rowsY = [ROWS0 + PITCH*(k+1) for k in range(len(BUTTONS))]       # button rows
     HOLDY = ROWS0
-    left = [(VINY, "VIN"), (HOLDY, "D3 · POWER HOLD")] + [(y, f"{p} · {n}") for (p, n, _), y in zip(BUTTONS, rowsY)] \
+    left = [(VINY, "VCC · AVCC"), (HOLDY, "D3 · POWER HOLD")] + [(y, f"{p} · {n}") for (p, n, _), y in zip(BUTTONS, rowsY)] \
            + [(rowsY[-1] + 90, "GND")]
     right = [(200, "D10 · NSS"), (250, "D13 · SCK"), (300, "D11 · MOSI"), (350, "D12 · MISO"), (400, "D9 · RST"),
-             (450, "D2 · DIO0"), (500, "3V3"), (550, "GND "), (700, "A0 · STICKER LED"), (840, "A5 · SIGNAL LED")]
+             (450, "D2 · DIO0"), (700, "A0 · STICKER LED"), (840, "A5 · SIGNAL LED")]
     MW = 270; top = 140; bot = rowsY[-1] + 130
     c, f = CLS["mcu"]
     d.a(f'<rect x="{MX}" y="{top-26}" width="{MW}" height="{bot-top+26}" rx="10" fill="{f}" stroke="{c}" stroke-width="3.5"/>')
     d.a(f'<path d="M{MX+1.75},{top+6} V{top-16} Q{MX+1.75},{top-24.25} {MX+10},{top-24.25} H{MX+MW-10} '
         f'Q{MX+MW-1.75},{top-24.25} {MX+MW-1.75},{top-16} V{top+6} Z" fill="{c}"/>')
-    d.t(MX+MW/2, top-5, "Arduino (ATmega328P)", 14, "middle", "bold", "#fff")
+    d.t(MX+MW/2, top-5, "ATmega328P (DIP-28)", 14, "middle", "bold", "#fff")
     d.t(MX+MW, bot+18, "U1", 12, "end", "bold", c)
-    d.t(MX, bot+18, "CALLING_UNIT_BATTERY firmware", 11.5, c="#455a64", italic=True)
+    d.t(MX, bot+18, "blue numbers = DIP-28 chip pins", 11.5, c="#455a64", italic=True)
     P = {}
     for y, n in left:
         d.a(f'<line x1="{MX-30}" y1="{y}" x2="{MX}" y2="{y}" stroke="#263238" stroke-width="3"/>')
+        d.t(MX-15, y-6, DIP[n], 10, "middle", "bold", c)
         d.t(MX+9, y+5, n, 12.5, "start", "bold"); P[n] = (MX-30, y)
     for y, n in right:
         d.a(f'<line x1="{MX+MW}" y1="{y}" x2="{MX+MW+30}" y2="{y}" stroke="#263238" stroke-width="3"/>')
+        d.t(MX+MW+15, y-6, DIP[n], 10, "middle", "bold", c)
         d.t(MX+MW-9, y+5, n, 12.5, "end", "bold"); P[n] = (MX+MW+30, y)
     x, y = P["GND"]; d.wire([(x, y), (x-30, y)], "gnd"); d.gnd(x-30, y)
 
@@ -295,14 +304,19 @@ def wiring():
     for y, n, mcu in ((250, "SCK", "D13 · SCK"), (300, "MOSI", "D11 · MOSI"), (350, "MISO", "D12 · MISO"),
                       (400, "RST", "D9 · RST"), (450, "DIO0", "D2 · DIO0"), (500, "3.3V", "3V3"), (550, "GND", "GND ")):
         d.a(f'<line x1="{RX-30}" y1="{y}" x2="{RX}" y2="{y}" stroke="#263238" stroke-width="3"/>')
-        d.t(RX+9, y+5, n, 12.5, "start", "bold")
-        net = "p33" if n == "3.3V" else ("gnd" if n == "GND" else "spi")
-        d.wire([P[mcu], (RX-30, y)], net)
+        d.t(RX+9, y+5, n, 12.5, "start", "bold"); d.t(RX-15, y-6, RA02[n], 10, "middle", "bold", CLS["lora"][0])
+        if n == "3.3V":
+            d.wire([(RX-30, y), (RX-60, y)], "pwr"); d.vcc(RX-60, y, "switched +")
+        elif n == "GND":
+            d.wire([(RX-30, y), (RX-60, y)], "gnd"); d.gnd(RX-60, y)
+        else:
+            d.wire([P[mcu], (RX-30, y)], "spi")
     # NSS is on the top row of the MCU (y=200): enter the module from the left at y=220
     d.a(f'<line x1="{RX-30}" y1="220" x2="{RX}" y2="220" stroke="#263238" stroke-width="3"/>')
-    d.t(RX+9, 225, "NSS", 12.5, "start", "bold")
+    d.t(RX+9, 225, "NSS", 12.5, "start", "bold"); d.t(RX-15, 214, RA02["NSS"], 10, "middle", "bold", CLS["lora"][0])
     x, y = P["D10 · NSS"]; d.wire([(x, y), (RX-50, y), (RX-50, 220), (RX-30, 220)], "spi")
-    d.t(RX+100, 600, "433 MHz · fit the antenna before power · 3.3 V only", 10.5, "middle", c="#455a64", italic=True)
+    d.t(RX+100, 600, "blue numbers = Ra-02 module pins", 10.5, "middle", c="#455a64", italic=True)
+    d.t(RX+100, 616, "ANT pin 1 · GND 2/9/16 · fit antenna first", 10.5, "middle", c="#455a64", italic=True)
     # ---------------- LEDs ----------------
     for name, lab in (("A0 · STICKER LED", "LED1 sticker (call sent)"), ("A5 · SIGNAL LED", "LED2 signal (radio TX)")):
         x, y = P[name]
@@ -317,8 +331,11 @@ def wiring():
         "HOLD: firmware sets D3 HIGH at start-up → R2 → Q2 on → gate stays low after the button is released.",
         "OFF again: after the ACK (or the last retry) firmware sets D3 LOW → Q2 off → R1 pulls the gate up → Q1 off.",
         "1N4148 can replace 1N4007 (lower drop). Code blue uses EXTRA2 and pantry EXTRA3: set their names in the Pi Settings.",
+        "Bare chip: VCC 7 + AVCC 20 to switched +, GND 8 + 22, 10k RESET (pin 1) to VCC, 100 nF at VCC, 8 MHz crystal on 9/10.",
+        "Ra-02 is 3.3 V only (max 3.6 V): keep the switched + at 3.3 V (e.g. LiFePO4 cell, or a 3.3 V LDO after Q1;",
+        "with an LDO the battery % needs a divider on a spare ADC pin, because readVCC() then always reads 3.3 V).",
     ], title="HOW IT WORKS")
-    d.legend(60, d.H-30, [("Battery +", "bat"), ("Switched + (VIN)", "pwr"), ("3.3 V", "p33"), ("GND", "gnd"),
+    d.legend(60, d.H-30, [("Battery +", "bat"), ("Switched + (VCC)", "pwr"), ("GND", "gnd"),
                           ("Gate", "gate"), ("Buttons", "btn"), ("Power hold D3", "hold"), ("LoRa SPI", "spi"), ("LED", "led")])
     return d.done()
 
