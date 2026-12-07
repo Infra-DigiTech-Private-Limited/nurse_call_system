@@ -19,6 +19,7 @@ Battery calling unit ──LoRa──> (boosters) ──LoRa──> Gateway ─�
 | `system/` | systemd services, bridge config, cron jobs |
 | `kiosk/` | Boot script that opens the display full screen, splash page, Wi-Fi check |
 | `firmware/` | Arduino LoRa firmware: `booster/`, `calling_unit/` (test, battery, wall-power), `gateway/`, host tests (see `firmware/README.md`) |
+| `circuit/` | Circuit diagrams (battery calling unit, booster, gateway) with ATmega328P pin numbers: [`circuit/NCS_LoRa_Circuit_Diagram.pdf`](circuit/NCS_LoRa_Circuit_Diagram.pdf) |
 
 ## Pages (port 8001)
 
