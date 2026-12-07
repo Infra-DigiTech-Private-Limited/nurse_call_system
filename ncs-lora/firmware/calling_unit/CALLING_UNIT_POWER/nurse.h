@@ -8,35 +8,35 @@
    ========================= */
 
 #ifndef STICKER_LED
-  #define STICKER_LED      A0
+  #define STICKER_LED      A0  // ATmega328P pin 23 (PC0) - sticker LED
 #endif
 
 #ifndef DOOR_INDICATOR
-  #define DOOR_INDICATOR   A1
+  #define DOOR_INDICATOR   A1  // ATmega328P pin 24 (PC1) - door / event LED
 #endif
 
 // Mandatory buttons (must exist as defines; but still guardable if you want)
 #ifndef BUTTON_NURSE
-  #define BUTTON_NURSE     7
+  #define BUTTON_NURSE     7  // ATmega328P pin 13 (PD7) - nurse call button
 #endif
 
 #ifndef BUTTON_RESET
-  #define BUTTON_RESET     6
+  #define BUTTON_RESET     6  // ATmega328P pin 12 (PD6) - reset button
 #endif
 
 #ifndef BUTTON_EMER
-  #define BUTTON_EMER      8
+  #define BUTTON_EMER      8  // ATmega328P pin 14 (PB0) - emergency button
 #endif
 
 // Optional extras (purely optional; only used if you call addExtraButton)
 #ifndef BUTTON_E1
-  #define BUTTON_E1        A3
+  #define BUTTON_E1        A3  // ATmega328P pin 26 (PC3) - EXTRA1 button
 #endif
 #ifndef BUTTON_E2
-  #define BUTTON_E2        A2
+  #define BUTTON_E2        A2  // ATmega328P pin 25 (PC2) - EXTRA2 button (code blue on the battery unit)
 #endif
 #ifndef BUTTON_E3
-  #define BUTTON_E3        A4
+  #define BUTTON_E3        A4  // ATmega328P pin 27 (PC4) - EXTRA3 button (pantry)
 #endif
 
 #ifndef DEBOUNCE_MS

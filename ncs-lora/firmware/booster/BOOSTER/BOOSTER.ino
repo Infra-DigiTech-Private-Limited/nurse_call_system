@@ -40,15 +40,15 @@
 static_assert(BOOSTER_ID >= NN_BOOSTER_ID_MIN && BOOSTER_ID <= NN_BOOSTER_ID_MAX, "BOOSTER_ID must be 0x02..0x0F");
 
 // Radio pins / frequency (unchanged; library defaults SF7 BW125k CR4/5 sync 0x12 no CRC)
-#define LORA_SS     10
-#define LORA_RST    9
-#define LORA_DIO0   2
+#define LORA_SS     10    // ATmega328P pin 16 (PB2) - Ra-02 NSS (Ra-02 pin 15)
+#define LORA_RST    9     // ATmega328P pin 15 (PB1) - Ra-02 RESET (Ra-02 pin 4)
+#define LORA_DIO0   2     // ATmega328P pin 4 (PD2) - Ra-02 DIO0 (Ra-02 pin 5)
 #ifndef FREQ_LORA
 #define FREQ_LORA   443E6       // must be the same on every unit, booster and gateway
 #endif
 
-#define RX_LED      A0
-#define TX_LED      A1
+#define RX_LED      A0    // ATmega328P pin 23 (PC0) - RX LED
+#define TX_LED      A1    // ATmega328P pin 24 (PC1) - TX LED
 #define LED_MS      120UL
 
 #ifndef BACKUP_FORWARD

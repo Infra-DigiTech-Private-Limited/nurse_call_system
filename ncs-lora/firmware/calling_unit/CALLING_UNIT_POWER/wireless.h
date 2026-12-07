@@ -40,16 +40,16 @@ static_assert(NN_DEDUPE_MS < ACK_TIMEOUT_MS, "booster dedupe window must be shor
 
 // ---- Pins / radio (unchanged) ----
 #ifndef SIGNAL_LED
-  #define SIGNAL_LED A5
+  #define SIGNAL_LED A5   // ATmega328P pin 28 (PC5) - signal LED
 #endif
 #ifndef CS_PIN
-  #define CS_PIN 10
+  #define CS_PIN 10       // ATmega328P pin 16 (PB2) - Ra-02 NSS (Ra-02 pin 15)
 #endif
 #ifndef RESET_PIN
-  #define RESET_PIN 9
+  #define RESET_PIN 9     // ATmega328P pin 15 (PB1) - Ra-02 RESET (Ra-02 pin 4)
 #endif
 #ifndef IRQ_PIN
-  #define IRQ_PIN 2
+  #define IRQ_PIN 2       // ATmega328P pin 4 (PD2) - Ra-02 DIO0 (Ra-02 pin 5)
 #endif
 #ifndef FREQ_LORA
   #define FREQ_LORA 443E6

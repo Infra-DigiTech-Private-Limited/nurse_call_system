@@ -39,7 +39,7 @@
 #endif
 
 #ifndef DOOR_INDICATOR
-#define DOOR_INDICATOR A1          // LED: on for 5 s after any event
+#define DOOR_INDICATOR A1          // LED: on for 5 s after any event - ATmega328P pin 24 (PC1) - door / event LED
 #endif
 
 #include "wireless.h"
