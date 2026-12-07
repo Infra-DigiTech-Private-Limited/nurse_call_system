@@ -18,6 +18,7 @@ Battery calling unit ──LoRa──> (boosters) ──LoRa──> Gateway ─�
 | `ncs-bridge/` | `ncs_bridge.py`: reads the LoRa gateway on serial and sends each call to the server |
 | `system/` | systemd services, bridge config, cron jobs |
 | `kiosk/` | Boot script that opens the display full screen, splash page, Wi-Fi check |
+| `firmware/` | Arduino LoRa firmware: `booster/`, `calling_unit/` (test, battery, wall-power), `gateway/`, host tests (see `firmware/README.md`) |
 
 ## Pages (port 8001)
 
