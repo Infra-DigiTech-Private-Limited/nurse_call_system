@@ -7,7 +7,7 @@ Folders (Arduino IDE sketches; each sketch folder is self-contained, open the `.
 | `calling_unit/CALLING_UNIT/` | `CALLING_UNIT.ino` (test unit), `wireless.ino`, `wireless.h`, `packet.h`, `nursenet.h` |
 | `booster/BOOSTER/` | `BOOSTER.ino`, `packet.h`, `nursenet.h` (no wireless lib) |
 | `gateway/GATEWAY/` | `GATEWAY.ino`, `wireless.ino`, `wireless.h`, `packet.h`, `nursenet.h` |
-| `calling_unit/CALLING_UNIT_BATTERY/` | battery calling unit (see HOSPITAL_SETUP.md); circuit: [`circuit/CALLING_UNIT_BATTERY_Circuit_Diagram.pdf`](calling_unit/CALLING_UNIT_BATTERY/circuit/CALLING_UNIT_BATTERY_Circuit_Diagram.pdf) |
+| `calling_unit/CALLING_UNIT_BATTERY/` | battery calling unit (see HOSPITAL_SETUP.md) |
 | `calling_unit/CALLING_UNIT_POWER/` | wall-power calling unit (see HOSPITAL_SETUP.md) |
 | `tests/` | host tests (g++ with stub Arduino/LoRa headers) |
 
