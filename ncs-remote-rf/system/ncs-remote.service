@@ -1,0 +1,13 @@
+[Unit]
+Description=NCS RF remote to backend
+After=network.target
+
+[Service]
+User=digitech
+WorkingDirectory=/home/digitech/nodeUiManager/remote
+ExecStart=/usr/bin/python3 /home/digitech/nodeUiManager/remote/remote_to_backend.py --remote-port /dev/serial0
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

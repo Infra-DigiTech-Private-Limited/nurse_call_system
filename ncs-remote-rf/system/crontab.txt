@@ -1,0 +1,2 @@
+* * * * * /home/digitech/check.sh >> /dev/null
+30 0 1 * * /home/digitech/nodeUiManager/cleanup-logs.sh >> /home/digitech/nodeUiManager/logs/cleanup.log 2>&1

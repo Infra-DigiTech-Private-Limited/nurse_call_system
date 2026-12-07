@@ -1,0 +1,1655 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Lets js/, img/, voice/ load from the site root whatever address this page is opened at. -->
+    <base href="/">
+    <title>Nurse Calling System - Tablet</title>
+    <script src="js/jquery.js"></script>
+    <script src="js/socket.io.js"></script>
+    <script>
+        /* Runs before the page is drawn.
+
+           ncsBarVars(options) works out the four bar colours from the
+           Settings values. It is used here (so a refresh shows the last
+           saved look immediately, with no flash of default colours) and
+           again by applyBars() when settings are loaded or saved.
+
+           HEADER: a 3-colour gradient (Start / Middle / End) when
+           "Top bar gradient" is ticked in Settings, otherwise one flat
+           colour (Top Bar Background).
+           FOOTER: one flat colour.                                      */
+        window.ncsBarVars = function (o) {
+            o = o || {};
+            var ok = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+            function has(v) { return typeof v === 'string' && ok.test(v.trim()); }
+            function pick(v, d) { return has(v) ? v.trim() : d; }
+
+            var grad = (o.topBarGradient !== undefined)
+                ? !!o.topBarGradient
+                : !has(o.topBarBackground);
+
+            var top = null;
+            if (grad) {
+                top = 'linear-gradient(135deg, ' +
+                      pick(o.topBarGradientStart, '#0b2452') + ' 0%, ' +
+                      pick(o.topBarGradientMid,   '#1b4fa8') + ' 55%, ' +
+                      pick(o.topBarGradientEnd,   '#2563eb') + ' 100%)';
+            } else if (has(o.topBarBackground)) {
+                top = o.topBarBackground.trim();
+            }
+
+            // Text sizes from Settings: a number from 1 to 12, else not set
+            // (the default of 4 in :root is used).
+            function sz(v) {
+                var n = parseFloat(v);
+                return (isFinite(n) && n >= 1 && n <= 12) ? String(n) : null;
+            }
+
+            return {
+                grad: grad,
+                vars: {
+                    '--header-text-size': sz(o.headerTextSize),
+                    '--footer-text-size': sz(o.footerTextSize),
+                    '--top-bar-bg':      top,
+                    '--top-bar-text':    has(o.topBarTextColor)     ? o.topBarTextColor.trim()     : null,
+                    '--bottom-bar-bg':   has(o.bottomBarBackground) ? o.bottomBarBackground.trim() : null,
+                    '--bottom-bar-text': has(o.bottomBarTextColor)  ? o.bottomBarTextColor.trim()  : null
+                }
+            };
+        };
+
+        (function () {
+            try {
+                var o = JSON.parse(localStorage.getItem('ncs.options') || 'null');
+                if (!o) return;
+                var r = window.ncsBarVars(o);
+                var root = document.documentElement;
+                Object.keys(r.vars).forEach(function (k) {
+                    if (r.vars[k]) root.style.setProperty(k, r.vars[k]);
+                });
+                if (!r.grad) root.classList.add('flat-top');
+            } catch (e) {}
+        })();
+    </script>
+    <style>
+        /* =============================================================
+           Wall display board.
+
+           HEADER / FOOTER COLOURS - ONE VALUE EACH, SAME AS SETTINGS.
+           The four pickers on the Settings > Options tab drive this page:
+
+             Top Bar Background    -> header background
+             Top Bar Text Color    -> title text in the header
+             Bottom Bar Background -> footer background
+             Bottom Bar Text Color -> date, clock and TAT text
+
+           The default values below (used only until something is saved)
+           are EXACTLY the values the Settings pickers show on a fresh
+           system, so what you see on the display is what the picker
+           shows. Pick a new colour in Settings, press Save Options, and
+           the display changes to exactly that colour.
+
+             header background : #1b4fa8   (flat blue)
+             header text       : #ffffff
+             footer background : #e01313   (flat red)
+             footer text       : #ffffff
+
+           The header used to be a three-blue gradient, which cannot be
+           shown in a single colour picker, so it is now one flat colour.
+
+           NOTE: no color-mix() anywhere. The Chromium on Raspberry Pi OS
+           Bullseye does not support it. The dark shade of the card
+           colours is worked out in JavaScript instead (see darkenHex).
+           ============================================================= */
+        :root {
+            /* Bar defaults - keep these identical to BAR_DEFAULTS in the
+               Settings page. applyBars() overrides them with the saved
+               values from Settings. */
+            --top-bar-bg:      linear-gradient(135deg, #0b2452 0%, #1b4fa8 55%, #2563eb 100%);
+            --top-bar-text:    #ffffff;
+            --bottom-bar-bg:   #e01313;
+            --bottom-bar-text: #ffffff;
+
+            /* Text sizes (Settings > Header text size / Footer text size).
+               4 means 4vw, the size the board always used. */
+            --header-text-size: 4;
+            --footer-text-size: 4;
+
+            /* One card colour per call type. Every one of these is
+               replaced at runtime from the settings page (Card Colours
+               section); the values here are only the fallback if a
+               colour has never been saved. */
+            --card-nurse:  #a3232f;   /* Nurse Call Color      */
+            --card-toilet: #0e7490;   /* Toilet Color          */
+            --card-house:  #047857;   /* House Keeping Color   */
+            --card-pantry: #5b21b6;   /* Pantry Color          */
+            --card-emer:   #0b3f80;   /* Emergency Color       */
+            --card-extra4: #0f766e;   /* extra 4 - no picker   */
+
+            --page-bg: #e9eef6;
+
+            /* ONE KNOB FOR ALL CARD TEXT.
+               Every bed number, label and timer on a card is sized as
+               `base size x this number`. Put 1.15 here to make all card
+               text 15% bigger, 0.9 to pull it back.
+
+               Careful going much past ~1.2: the card height is fixed by
+               the size setting, so text that grows too tall is clipped at
+               the bottom of the card. */
+            --card-font-scale: 1;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: Arial, sans-serif;
+            height: 100vh;
+            width: 100vw;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: var(--page-bg);
+        }
+
+        /* ---------------- header ----------------
+           Flat colour, exactly the Top Bar Background picker. Text colour
+           is exactly the Top Bar Text Color picker. */
+        header {
+            position: relative;
+            overflow: hidden;
+            background: var(--top-bar-bg);
+            color: var(--top-bar-text);
+            padding: 1% 2%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            z-index: 2;
+        }
+
+        /* Soft white circle in the top-right corner - part of the gradient
+           header look. Switched off when the header is a single flat
+           colour, so a flat bar is exactly the colour picked. */
+        header::after {
+            content: '';
+            position: absolute;
+            top: -180px; right: -60px;
+            width: 440px; height: 440px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, .07);
+            pointer-events: none;
+        }
+        .flat-top header::after { display: none; }
+
+        /* The logo slot is taken out of the flex flow so the heading is
+           centred on the SCREEN, not in the space left beside the logo. */
+        .logo {
+            position: absolute;
+            left: 2%;
+            top: 50%;
+            transform: translateY(-50%);
+            margin: 0;
+            z-index: 1;
+        }
+        /* Shown when a Top Logo is chosen on the Options tab. Hidden by
+           JavaScript only if no Top Logo has been set. */
+        .logo img{
+            max-width: 15vw;
+            max-height: 6vh;
+            display: block;
+        }
+        .title{
+            position: relative;
+            z-index: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            width: 100%;
+        }
+        h1 {
+            font-size: calc(var(--header-text-size, 4) * 1vw);
+            /* Keep every space and new line exactly as typed in Settings. */
+            white-space: pre-wrap;
+            line-height: 1.15;
+            width: 100%;
+            /* Side padding equal to the logo slot on both sides, so a long
+               title is centred on the screen and cannot run under the
+               logo. */
+            padding: 0 18%;
+            text-align: center;
+            /* inherit = the Top Bar Text Color picker */
+            color: inherit;
+        }
+
+        main {
+            flex-grow: 1;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: left;
+            align-content: flex-start;
+            padding: 2%;
+            gap: 2%;
+            overflow: hidden;
+        }
+
+        /* ---------------- cards: solid dark ---------------- */
+        .card {
+            background-color: var(--card-color, var(--card-nurse));
+            color: white;
+            border-radius: 10px;
+            display: flex;
+            margin-bottom: 2%;
+            overflow: hidden;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, .18);
+        }
+        .card.inactive {
+            background-color: #46526b !important;
+            opacity: .7;
+            box-shadow: none;
+        }
+        /* The icon sits directly on the card - no tile, no plate. */
+        .icon {
+            width: 30%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 3vw;
+            background: transparent;
+        }
+        .info {
+            width: 70%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            padding: 2%;
+            min-width: 0;
+        }
+        /* The label WRAPS (up to two lines) so the bed number is never
+           cut off, and is only clipped after that. */
+        .bed-number {
+            align-self: flex-start;
+            font-weight: bold;
+            max-width: 100%;
+            white-space: normal;
+            overflow-wrap: break-word;
+            word-break: break-word;
+            line-height: 1.1;
+            overflow: hidden;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+        }
+        .timer {
+            align-self:flex-start;
+        }
+
+        /* ---------------- footer ----------------
+           Flat colour, exactly the Bottom Bar Background picker. Text
+           colour is exactly the Bottom Bar Text Color picker. */
+        footer {
+            position: relative;
+            overflow: hidden;
+            background-color: var(--bottom-bar-bg);
+            color: var(--bottom-bar-text);
+            padding: 0.4% 2% 1.3%;
+            text-align: center;
+            display: flex;
+            flex-direction: row;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 2;
+        }
+        footer img, footer div { position: relative; z-index: 1; }
+
+        /* The date never wraps and both lines are set tight, otherwise
+           the footer grows taller and the text sits low. */
+        #clock, #date {
+            font-weight: bold;
+            /* inherit = the Bottom Bar Text Color picker */
+            color: inherit;
+            line-height: 1;
+            white-space: nowrap;
+            display: flex;
+            align-items: center;
+        }
+        #clock { font-size: calc(var(--footer-text-size, 4) * 1vw); }
+        #date  { font-size: calc(var(--footer-text-size, 4) * 1vw); }
+        #tatContainer {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            justify-content: center;
+            font-size: calc(var(--footer-text-size, 4) * 0.5vw);
+            font-weight: bold;
+            color: inherit;
+            line-height: 1.15;
+            white-space: nowrap;
+        }
+        #tatContainer .label {
+            font-size: calc(var(--footer-text-size, 4) * 0.5vw);
+            font-weight: normal;
+            color: inherit;
+        }
+
+        /* =============================================================
+           CARD SIZE STYLES
+
+           Every size below is multiplied by --card-font-scale at the top
+           of this file - change that one number to make all card text
+           bigger or smaller at once.
+           ============================================================= */
+        .size-x .card {
+            width: 23%;
+            height: 25%;
+        }
+        .size-x .bed-number {
+            font-size: calc(2.6vw * var(--card-font-scale, 1));
+        }
+        .size-x .timer {
+            font-size: calc(2.6vw * var(--card-font-scale, 1));
+        }
+        .size-x .icon img {
+            width: 5vw;
+        }
+
+        .size-l .card {
+            width: 18%;
+            height: 20%;
+        }
+        .size-l .bed-number {
+            font-size: calc(2vw * var(--card-font-scale, 1));
+        }
+        .size-l .timer {
+            font-size: calc(1.8vw * var(--card-font-scale, 1));
+        }
+        .size-l .icon img {
+            width: 4vw;
+        }
+
+        .size-m .card {
+            width: 15%;
+            height: 16%;
+        }
+        .size-m .bed-number {
+            font-size: calc(2vw * var(--card-font-scale, 1));
+        }
+        .size-m .timer {
+            font-size: calc(2.2vw * var(--card-font-scale, 1));
+        }
+        .size-m .icon img{
+            width: 2vw;
+        }
+
+        .size-s .icon img {
+            width: 1.9vw;
+        }
+
+        .size-s .card {
+            width: 11%;
+            height: 14%;
+        }
+        .size-s .bed-number {
+            font-size: calc(1.25vw * var(--card-font-scale, 1));
+        }
+        .size-s .timer {
+            font-size: calc(1.15vw * var(--card-font-scale, 1));
+        }
+
+        /* ---------------- TABLET: RESET BUTTON ON EVERY ACTIVE CALL ----------------
+           Timer on the left, a red round reset button (no text) on the right.
+           Hidden on greyed-out (inactive) cards. */
+        .bottom-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            width: 100%;
+        }
+        .reset-btn {
+            flex: none;
+            width: max(40px, 3.4vw);
+            height: max(40px, 3.4vw);
+            padding: 0;
+            border-radius: 50%;
+            border: 3px solid #fff;
+            background: #e01313;           /* red round button, no text */
+            box-shadow: 0 2px 6px rgba(0, 0, 0, .45);
+            cursor: pointer;
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .reset-btn:active { background: #7a0a0a; transform: scale(.92); }
+        .reset-btn:disabled { opacity: .5; }
+        .reset-btn.failed { background: #444; animation: resetShake .3s 2; }
+        @keyframes resetShake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+        .card.inactive .reset-btn { display: none; }
+        .size-m .reset-btn, .size-s .reset-btn { width: max(32px, 2.6vw); height: max(32px, 2.6vw); border-width: 2px; }
+
+        /* Delay-time attention. Brightening the card works for every call
+           type. */
+        @keyframes shineBright {
+            0%   { filter: brightness(1); }
+            50%  { filter: brightness(1.55); }
+            100% { filter: brightness(1); }
+        }
+        .card.shining {
+            animation: shineBright 1s infinite;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .card.shining { animation: none; filter: brightness(1.3); }
+        }
+
+
+        .signal-icons {
+            display: flex;
+            gap: 4px;
+            align-items: center;
+            font-size: 0.9vw;
+            margin-top: 4px;
+            color: rgba(255, 255, 255, .85);
+        }
+        .signal-icons img {
+            width: 1.2vw;
+            height: auto;
+        }
+
+        .size-s .signal-icons {
+            display: None;
+            gap: 4px;
+            align-items: center;
+            font-size: 0.9vw;
+            margin-top: 4px;
+        }
+        .size-s span{
+            display: None;
+        }
+        .size-s .signal-icons img {
+            display:None;
+            width: 1.2vw;
+            height: auto;
+        }
+
+        .size-m .signal-icons {
+            display: None;
+            gap: 4px;
+            align-items: center;
+            font-size: 0.9vw;
+            margin-top: 4px;
+        }
+        .size-m span{
+            display: None;
+        }
+        .size-m .signal-icons img {
+            display:None;
+            width: 1.2vw;
+            height: auto;
+        }
+
+        /* "Tap to turn on sound" - shown ONLY when the tablet's browser is
+           blocking sound (no tap yet since the page loaded). One tap
+           anywhere switches sound on for as long as the page stays open,
+           and every announcement that was waiting is then played. */
+        #soundOverlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 10000;
+            background: rgba(0, 0, 0, .62);
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        #soundOverlay.show { display: flex; }
+        #soundOverlay .box {
+            background: #fff;
+            color: #0b2452;
+            border-radius: 18px;
+            padding: 3vh 4vw;
+            text-align: center;
+            font-weight: bold;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, .4);
+            animation: shineBright 1.2s infinite;
+        }
+        #soundOverlay .big   { font-size: max(26px, 3.2vw); }
+        #soundOverlay .small { font-size: max(14px, 1.3vw); font-weight: normal; margin-top: 1vh; color: #46526b; }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="logo"><img id="toplogo" src="img/aster.png"></div>
+        <div class="title"><h1>Nurse Calling System, Aster 1st floor</h1></div>
+    </header>
+    <main id="cardContainer"></main>
+    <div id="soundOverlay">
+        <div class="box">
+            <div class="big">&#128264; Tap anywhere to turn on sound</div>
+            <div class="small">Needed only once after the tablet or page starts</div>
+        </div>
+    </div>
+    <footer>
+        <img src="img/digitech.png" id="bottomlogo" style="max-width:15vw;max-height: 8vh;">
+        <div id="date"></div>
+        <div id="clock"></div>
+        <div id="tatContainer" style="display:none;">
+            <div><span class="label">TAT :</span> <span id="tatValue">0s</span></div>
+            <div><span class="label">Total Calls :</span> <span id="callCountValue">0</span></div>
+        </div>
+    </footer>
+
+    <script>
+        $(document).ready(function() {
+            // Configuration variables
+            delayTime = 0;
+            emergencyBypass = false;
+            unitIcon = "";
+            emergencyIcon = "";
+            extraIcon1 = "";
+            extraIcon2 = "";
+            extraIcon3 = "";
+            unitText = "";
+            emergencyText = "";
+            extraText1 = "";
+            extraText2 = "";
+            extraText3 = "";
+            sectionText = "";
+            announceSectionName = false;
+            delayTimeEnable = false;
+            cardSize = "X";
+            callRepeat = false;
+            callRepeatBell = false;
+            unitAudioOnly = false;   // Settings: bed call plays only the Bed Audio file (e.g. a bell)
+            isDynamic = true;
+            bedList = [];
+            enableTat = false;
+            enableDt =  true,
+            tatBackground = "";
+            var emerId = 0;
+
+            // Socket instance - defined early
+            const socket = io();
+            const cardContainer = $('#cardContainer');
+            const cards = {};
+            const cardQueue = []; // { bedNumber, sectionNumber, type }
+            const CARD_LIMITS = { x: 12, l: 20, m: 24, s: 35 };
+
+            // ---- AUDIO OUTPUT SWITCHING FIX -----------------------------
+            // On Chromium/PulseAudio, once one of these Audio elements has
+            // opened its stream, that stream can stay pinned to whichever
+            // sink/port was active at the moment it FIRST played - even
+            // after the Pi's default output is switched server-side
+            // (Settings > Audio Output).
+            //
+            // They are `let` so rebindAudioElements() (below) can throw
+            // them away and build fresh ones whenever the output changes.
+            let bed = new Audio('voice/bed.wav');
+            let emer = new Audio('voice/emergency.wav');
+            let extra1 = new Audio('voice/toilet.wav');
+            let extra2 = new Audio('voice/toilet.wav');
+            let extra3 = new Audio('voice/toilet.wav');
+            let bell = new Audio('voice/bell1.wav');
+            let section = new Audio('voice/bed.wav');
+
+            emerIndex = 0;
+            let eSounds = [];
+
+            for (let i = 0; i < 36; i++) {
+                if (i < 10) {
+                    eSounds[i] = new Audio(`voice/eng/${i}.wav`);
+                } else {
+                    const letter = String.fromCharCode(65 + i - 10);
+                    eSounds[i] = new Audio(`voice/eng/${letter}.wav`);
+                }
+            }
+
+            // Rebuilds every announcement Audio() element in place. Called
+            // whenever the backend reports the audio output was switched
+            // (see socket.on('audioOutputChanged', ...) below).
+            function rebindAudioElements() {
+                const rebuild = (a) => {
+                    const n = new Audio();
+                    n.src = a.src;
+                    n.preload = 'auto';
+                    return n;
+                };
+
+                bed = rebuild(bed);
+                emer = rebuild(emer);
+                extra1 = rebuild(extra1);
+                extra2 = rebuild(extra2);
+                extra3 = rebuild(extra3);
+                bell = rebuild(bell);
+                section = rebuild(section);
+                eSounds = eSounds.map(rebuild);
+
+                console.log('[audio] rebuilt announcement audio elements after output change');
+                audioUnlocked = false;   // new elements need unlocking again on the next tap
+                preloadAll();
+            }
+            // ---- END AUDIO OUTPUT SWITCHING FIX -------------------------
+
+            let mainAudioQueue = [];
+            let emergencyAudioQueue = [];
+            let playing = false;
+            let currentAudio = null;     // the audio element speaking right now
+            let currentIsMain = false;   // true when it belongs to the normal (non-emergency) queue
+            let cancelCurrent = null;    // stops the clip speaking now without advancing the queue
+
+            // On-screen log for tablets: open the page as  /display.html?debug=1
+            // (use your page's real address) to see audio problems at the bottom.
+            const DEBUG_AUDIO = /[?&]debug=1/.test(location.search);
+            function dbg(msg) {
+                console.warn('[audio] ' + msg);
+                if (!DEBUG_AUDIO) return;
+                let box = document.getElementById('audioDebug');
+                if (!box) {
+                    box = document.createElement('div');
+                    box.id = 'audioDebug';
+                    box.style.cssText = 'position:fixed;left:0;right:0;bottom:0;max-height:30vh;overflow:auto;background:rgba(0,0,0,.85);color:#ff8;font:12px monospace;padding:4px;z-index:9999;white-space:pre-wrap';
+                    document.body.appendChild(box);
+                }
+                box.textContent = (new Date().toLocaleTimeString() + '  ' + msg + '\n' + box.textContent).slice(0, 3000);
+            }
+
+            // =========================================================
+            // TABLET SOUND ENGINE  (why the first calls were silent)
+            //
+            // 1. Tablet browsers block sound until the screen is touched.
+            //    The old code then SKIPPED the announcement, so the first
+            //    calls were lost until someone happened to tap.
+            // 2. Tablets also load each sound file lazily, so the first
+            //    announcement often timed out while its file was still
+            //    downloading.
+            //
+            // Now every clip is downloaded and decoded IN ADVANCE into
+            // memory (Web Audio), and plays instantly. If the browser is
+            // still blocking sound, the announcement is NOT dropped: it
+            // waits, a "Tap anywhere to turn on sound" message is shown,
+            // and everything waiting plays the moment the screen is
+            // tapped. After that one tap, sound stays on for as long as
+            // the page is open. (With the kiosk browser's "autoplay"
+            // setting switched on, no tap is needed at all.)
+            // =========================================================
+            const AC = window.AudioContext || window.webkitAudioContext;
+            let ac = null;
+            try { ac = AC ? new AC() : null; } catch (e) { ac = null; }
+            const bufferCache = {};      // url -> Promise<AudioBuffer>
+            let soundBlocked = false;    // true = waiting for a tap before playing
+
+            function showSoundOverlay() { document.getElementById('soundOverlay').classList.add('show'); }
+            function hideSoundOverlay() { document.getElementById('soundOverlay').classList.remove('show'); }
+
+            // Download + decode one clip once; later calls reuse it.
+            function loadBuffer(url) {
+                if (!ac) return Promise.reject(new Error('Web Audio not available'));
+                if (!bufferCache[url]) {
+                    bufferCache[url] = fetch(url)
+                        .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+                        .then(data => new Promise((res, rej) => ac.decodeAudioData(data, res, rej)))
+                        .catch(e => { delete bufferCache[url]; throw e; });
+                }
+                return bufferCache[url];
+            }
+
+            if (ac) {
+                ac.onstatechange = () => {
+                    if (ac.state === 'running') { soundBlocked = false; hideSoundOverlay(); dbg('sound engine running'); }
+                };
+                // In a kiosk browser with autoplay allowed this succeeds
+                // straight away and no tap is ever needed.
+                try { ac.resume().catch(() => {}); } catch (e) {}
+                // Still blocked shortly after loading? Ask for one tap now,
+                // BEFORE the first call arrives.
+                setTimeout(() => { if (ac.state !== 'running') showSoundOverlay(); }, 1500);
+            }
+
+            // Load every clip up front: into memory for Web Audio, and the
+            // normal way as a fallback.
+            function preloadAll() {
+                [bed, emer, extra1, extra2, extra3, bell, section].concat(eSounds).forEach(a => {
+                    try {
+                        a.preload = 'auto';
+                        if (a.getAttribute('src')) {
+                            a.load();
+                            loadBuffer(a.src).catch(e => dbg('preload failed: ' + a.src + ' ' + e));
+                        }
+                    } catch (e) {}
+                });
+            }
+
+            // Any touch/click/key: switch sound on. Runs on EVERY tap (cheap),
+            // so a sound engine that was suspended again is woken up too.
+            let audioUnlocked = false;
+            function unlockAudio() {
+                if (ac) {
+                    try { ac.resume().catch(() => {}); } catch (e) {}
+                    try {   // a tiny silent sound completes the unlock on iOS/Android
+                        const s = ac.createBufferSource();
+                        s.buffer = ac.createBuffer(1, 1, 22050);
+                        s.connect(ac.destination);
+                        s.start(0);
+                    } catch (e) {}
+                }
+                soundBlocked = false;     // let the waiting announcements play now
+                hideSoundOverlay();
+
+                if (audioUnlocked) return;
+                audioUnlocked = true;
+                [bed, emer, extra1, extra2, extra3, bell, section].concat(eSounds).forEach(a => {
+                    try {
+                        a.muted = true;
+                        const p = a.play();
+                        const undo = () => { try { a.pause(); a.currentTime = 0; } catch (e) {} a.muted = false; };
+                        if (p && p.then) p.then(undo).catch(() => { a.muted = false; });
+                        else undo();
+                    } catch (e) { a.muted = false; }
+                });
+                dbg('audio unlocked by touch');
+            }
+            ['touchstart', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, unlockAudio, { passive: true }));
+            preloadAll();
+
+            // Mixes a colour toward black. Done in JavaScript because the
+            // Pi's Chromium has no color-mix().
+            function darkenHex(hex, amount) {
+                if (typeof hex !== 'string') return null;
+                let h = hex.trim().replace('#', '');
+                if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+                if (!/^[0-9a-fA-F]{6}$/.test(h)) return null;   // not a colour we can read
+                const k = 1 - Math.min(Math.max(amount, 0), 1);
+                const r = Math.round(parseInt(h.slice(0, 2), 16) * k);
+                const g = Math.round(parseInt(h.slice(2, 4), 16) * k);
+                const b = Math.round(parseInt(h.slice(4, 6), 16) * k);
+                return `rgb(${r}, ${g}, ${b})`;
+            }
+
+            // True only for a real colour value saved by a colour picker
+            // ("#rgb" or "#rrggbb"). Anything else is treated as "never
+            // set" and the default from :root is used.
+            function isColorValue(v) {
+                return typeof v === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v.trim());
+            }
+
+            // The solid dark colour for each call type.
+            function cardColorFor(type) {
+                switch (type) {
+                    case 'extra1':    return 'var(--card-toilet)';
+                    case 'extra2':    return 'var(--card-house)';
+                    case 'extra3':    return 'var(--card-pantry)';
+                    case 'extra4':    return 'var(--card-extra4)';
+                    case 'emergency': return 'var(--card-emer)';
+                    default:          return 'var(--card-nurse)';
+                }
+            }
+
+            // Helper: lookup mute status by bed/room number
+            function isBedMutedByRoom(bedNumber) {
+                const bedConfig = bedList.find(b => b.room === bedNumber);
+                return !!(bedConfig && bedConfig.muteBed);
+            }
+
+            // Helper: lookup mute status by device id
+            function isBedMutedByDevice(deviceId) {
+                const bedConfig = bedList.find(b => b.device === deviceId);
+                return !!(bedConfig && bedConfig.muteBed);
+            }
+
+            // =============================================================
+            // TITLE, LOGOS AND BAR COLOURS, FROM THE SETTINGS PAGE
+            //
+            //   Top Bar Background    -> --top-bar-bg      (header)
+            //   Top Bar Text Color    -> --top-bar-text    (title)
+            //   Bottom Bar Background -> --bottom-bar-bg   (footer)
+            //   Bottom Bar Text Color -> --bottom-bar-text (date/clock/TAT)
+            //
+            // A saved colour is applied exactly as picked. If a colour has
+            // never been saved, the property is removed and the default in
+            // :root is used - the same default the Settings pickers show.
+            // =============================================================
+            function applyBars(options) {
+                // Title - centred on the screen by the CSS above.
+                $('h1').text(options.title || '');   // spaces / new lines kept by white-space: pre-wrap
+
+                const rootStyle = document.documentElement.style;
+
+                // One shared routine (see ncsBarVars in <head>) turns the
+                // Settings values into the four bar values.
+                const r = window.ncsBarVars(options);
+                Object.keys(r.vars).forEach(function (name) {
+                    if (r.vars[name]) rootStyle.setProperty(name, r.vars[name]);
+                    else rootStyle.removeProperty(name);
+                });
+                document.documentElement.classList.toggle('flat-top', !r.grad);
+
+                console.log('[bars] top:', options.topBarBackground, options.topBarTextColor,
+                            '| bottom:', options.bottomBarBackground, options.bottomBarTextColor);
+
+                // Top Logo - hidden only if no Top Logo is set at all.
+                if (options.topLogo) {
+                    $('#toplogo').attr('src', `img/${options.topLogo}`).show();
+                } else {
+                    $('#toplogo').hide();
+                }
+
+                // Bottom Logo, the same way.
+                if (options.bottomLogo) {
+                    $('#bottomlogo').attr('src', `img/${options.bottomLogo}`).show();
+                } else {
+                    $('#bottomlogo').hide();
+                }
+            }
+
+            function render(options) {
+                // Remember the latest settings so the next refresh can show
+                // them immediately.
+                try { localStorage.setItem('ncs.options', JSON.stringify(options)); } catch (e) {}
+
+                delayTime = options.delayTime;
+                isDynamic = options.dynamic;
+                emergencyBypass = options.emergencyBypass;
+                enableTat = options.enableTat;
+                enableDt = options.enableDt;
+                tatBackground = options.tatBackground;
+
+                // Title, logos AND the four bar colours - see applyBars().
+                applyBars(options);
+
+                // Card colours: one per call type, straight from the
+                // settings page. With "Dark card shade" ticked (the
+                // default) each one is darkened here so white text and
+                // white icons stay readable on the card.
+                const rootStyle = document.documentElement.style;
+                const wantDark = (options.darkCards === undefined) ? true : !!options.darkCards;
+                const shade = function (hex) {
+                    if (!hex) return null;                       // never saved - keep the fallback
+                    return wantDark ? darkenHex(hex, 0.38) : hex;
+                };
+                const cardVars = {
+                    '--card-nurse':  shade(options.nurseCallColor),
+                    '--card-toilet': shade(options.extraColor1),
+                    '--card-house':  shade(options.extraColor2),
+                    '--card-pantry': shade(options.extraColor3),
+                    '--card-emer':   shade(options.emergencyColor)
+                };
+                Object.keys(cardVars).forEach(function (name) {
+                    if (cardVars[name]) rootStyle.setProperty(name, cardVars[name]);
+                });
+
+                if (options.enableDt) {
+                    $('#date').show();
+                    $('#clock').show();
+                } else {
+                    $('#date').hide();
+                    $('#clock').hide();
+                }
+
+                bed.src = `voice/${options.unitAudio}`;
+                emer.src = `voice/${options.emergencyAudio}`;
+                extra1.src = `voice/${options.extraAudio1}`;
+                extra2.src = `voice/${options.extraAudio2}`;
+                extra3.src = `voice/${options.extraAudio3}`;
+                section.src = `voice/${options.sectionAudio}`;
+
+                unitText = options.unitText;
+                emergencyText = options.emergencyText;
+                extraText1 = options.extraText1;
+                extraText2 = options.extraText2;
+                extraText3 = options.extraText3;
+
+                unitIcon = options.nurseCallIcon;
+                emergencyIcon = options.emergencyIcon;
+                extraIcon1 = options.extraIcon1;
+                extraIcon2 = options.extraIcon2;
+                extraIcon3 = options.extraIcon3;
+
+                sectionText = options.sectionText;
+                announceSectionName = options.sectionAnnounce;
+                delayTimeEnable = options.delayTimeEnable;
+                callRepeat = options.callRepeat;
+                callRepeatBell = options.callRepeatBell;
+                unitAudioOnly = !!options.unitAudioOnly;
+                cardSize = options.cardSize;
+
+                updateCardSize();
+
+                // The sound files chosen in Settings may have changed - load
+                // them into memory now, so the first call plays at once.
+                preloadAll();
+
+                if (enableTat) {
+                    $('#tatContainer').show();
+                } else {
+                    $('#tatContainer').hide();
+                }
+            }
+
+            function updateCardSize() {
+                $('#cardContainer').removeClass('size-x size-l size-m size-s').addClass(`size-${cardSize.toLowerCase()}`);
+            }
+
+            function renderStaticBeds() {
+                bedList.forEach(bed => {
+                    createCard(bed.room, bed.section, 'call', false, null, bed.device);
+                });
+            }
+
+            function updateClock() {
+                const now = new Date();
+                var options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+                if(enableTat){
+                    options = { weekday: 'short', year: 'numeric', month: 'long', day: 'numeric' };
+                }
+
+                const date = now.toLocaleDateString('en-US', options);
+                const hours = now.getHours();
+                const minutes = now.getMinutes();
+                const ampm = hours >= 12 ? 'PM' : 'AM';
+                const formattedHours = hours % 12 || 12;
+                const formattedMinutes = minutes < 10 ? '0' + minutes : minutes;
+                $('#date').text(date);
+                $('#clock').text(`${formattedHours}:${formattedMinutes} ${ampm}`);
+            }
+
+            setInterval(updateClock, 1000);
+            updateClock();
+
+            // The device id behind a card, found from the bed list when the
+            // server did not send one (for example after a page refresh).
+            function findDeviceByBed(bedNumber) {
+                const b = bedList.find(x => x.room === bedNumber || x.toilet === bedNumber ||
+                                            x.hKeeping === bedNumber || x.pantry === bedNumber);
+                return b ? b.device : null;
+            }
+
+            // RESET button: clears this call straight away. The card itself
+            // disappears when the server confirms with its normal update.
+            function resetCall(device, btn) {
+                const fail = () => {
+                    btn.prop('disabled', false).addClass('failed');
+                    setTimeout(() => btn.removeClass('failed'), 1200);
+                };
+                if (!device) { fail(); return; }
+                btn.prop('disabled', true);
+                $.ajax({ url: '/reset/' + encodeURIComponent(device), method: 'PUT' })
+                    .done(function () {
+                        // If the card is still here after a moment, allow another try.
+                        setTimeout(() => btn.prop('disabled', false), 3000);
+                    })
+                    .fail(fail);
+            }
+
+            function createCard(bedNumber, sectionNumber, type, isActive = true, startAt = null, device = null) {
+                // Enforce per-size limit
+                const limit = CARD_LIMITS[cardSize.toLowerCase()] || 12;
+                const activeCount = Object.keys(cards).length;
+                if (isActive && activeCount >= limit) {
+                    // Only queue if not already queued or active
+                    const alreadyQueued = cardQueue.some(q => q.bedNumber === bedNumber);
+                    if (!alreadyQueued && !cards[bedNumber]) {
+                        cardQueue.push({ bedNumber, sectionNumber, type, device });
+                        console.log('Card queued (limit reached):', bedNumber, '| Queue length:', cardQueue.length);
+                    }
+                    return;
+                }
+                let title = "";
+                if (type === 'extra1') title = extraText1;
+                else if (type === 'extra2') title = extraText2;
+                else if (type === 'extra3') title = extraText3;
+                else if (type === 'emergency') title = emergencyText;
+                else title = unitText;
+
+                // If this bed is muted (and the call is not an emergency), drop the prefix text
+                // entirely so the card just shows the number.
+                const muted = isBedMutedByRoom(bedNumber);
+                const isEmergency = (type === 'emergency');
+                if (muted && !isEmergency) {
+                    title = "";
+                    console.log('Card MUTED - hiding prefix text for bed:', bedNumber);
+                }
+
+                const cardId = `${title}-${bedNumber}`;
+                if (cards[bedNumber]) return;
+
+                const card = $('<div>').addClass('card').attr('id', cardId)
+                    // Solid dark colour for this call type.
+                    .css('--card-color', cardColorFor(type));
+                if (type === 'emergency') card.addClass('emergency');
+                if (!isActive) card.addClass('inactive');
+
+                const icon = $('<div>').addClass('icon');
+                const info = $('<div>').addClass('info');
+                let sectionNumberElement;
+
+                if(sectionNumber.trim() !== "") {
+                    sectionNumberElement = $('<div>').addClass('bed-number').text(`${sectionText} ${sectionNumber}`);
+                }
+
+                // Build label - if muted (and not emergency), show only the number
+                const labelText = title ? `${title} ${bedNumber}` : `${bedNumber}`;
+                const bedNumberElement = $('<div>').addClass('bed-number').text(labelText);
+                const timer = $('<div>').addClass('timer').text('00:00');
+                const dev = device || findDeviceByBed(bedNumber);
+                const resetBtn = $('<button type="button">').addClass('reset-btn').attr('aria-label', 'Reset call');
+                resetBtn.on('click', function (e) {
+                    e.stopPropagation();
+                    resetCall((cards[bedNumber] && cards[bedNumber].device) || dev, resetBtn);
+                });
+                const bottomRow = $('<div>').addClass('bottom-row').append(timer, resetBtn);
+
+                if (type === 'extra1') {
+                    icon.html(`<img src='img/${extraIcon1}' alt='Toilet'>`);
+                    icon.append(`<input type='hidden' class='hidden-field' value='${"t"+bedNumber}'>`);
+                } else if (type === 'extra2') {
+                    icon.html(`<img src='img/${extraIcon2}' alt='Toilet'>`);
+                    icon.append(`<input type='hidden' class='hidden-field' value='${"u"+bedNumber}'>`);
+                } else if (type === 'extra3') {
+                    icon.html(`<img src='img/${extraIcon3}' alt='Toilet'>`);
+                    icon.append(`<input type='hidden' class='hidden-field' value='${"v"+bedNumber}'>`);
+                } else if (type === 'emergency') {
+                    icon.html(`<img src='img/${emergencyIcon}' alt='Emergency'>`);
+                } else {
+                    icon.html(`<img src='img/${unitIcon}' alt='Unit'>`);
+                    icon.append(`<input type='hidden' class='hidden-field' value='${"b"+bedNumber}'>`);
+                }
+
+                const signalIcons = $('<div>').addClass('signal-icons').hide();
+                if(sectionNumber.trim() !== "") info.append(sectionNumberElement, bedNumberElement, bottomRow, signalIcons);
+                else info.append(bedNumberElement, bottomRow, signalIcons);
+                card.append(icon, info);
+                cardContainer.append(card);
+
+                cards[bedNumber] = {
+                    element: card,
+                    startTime: isActive ? (startAt || Date.now()) : null,
+                    interval: null,
+                    active: isActive,
+                    section: sectionNumber,
+                    type: type,
+                    device: dev
+                };
+
+                if (isActive) startTimer(bedNumber, startAt);
+                saveCards();
+            }
+
+            // =============================================================
+            // KEEP THE ACTIVE CALLS ACROSS A REFRESH
+            //
+            // The list of calls on screen is saved in the browser every time
+            // it changes. After a refresh the same cards come straight back,
+            // with their timers continuing from the original call time and
+            // WITHOUT replaying any announcement.
+            // =============================================================
+            const CARDS_KEY = 'ncs.activeCards.tablet';   // separate from the main display's saved calls
+            const CARDS_MAX_AGE = 24 * 60 * 60 * 1000;   // ignore anything older than 24 h
+
+            function saveCards() {
+                try {
+                    const list = [];
+                    Object.keys(cards).forEach(function (bedNumber) {
+                        const c = cards[bedNumber];
+                        if (c && c.active && c.startTime) {
+                            list.push({ bed: bedNumber, section: c.section || '', type: c.type || 'call', startTime: c.startTime, device: c.device || null });
+                        }
+                    });
+                    localStorage.setItem(CARDS_KEY, JSON.stringify(list));
+                } catch (e) {}
+            }
+
+            function restoreCards() {
+                try {
+                    const list = JSON.parse(localStorage.getItem(CARDS_KEY) || '[]');
+                    const now = Date.now();
+                    list.forEach(function (c) {
+                        if (!c || !c.bed || !c.startTime) return;
+                        if (now - c.startTime > CARDS_MAX_AGE) return;
+                        activateCard(c.bed, c.section || '', c.type || 'call', c.startTime, c.device || null);
+                    });
+                } catch (e) {}
+                saveCards();
+            }
+
+            function startTimer(bedNumber, startAt) {
+                if (cards[bedNumber].interval) return;
+
+                cards[bedNumber].startTime = startAt || Date.now();
+                cards[bedNumber].interval = setInterval(() => {
+                    const elapsed = Math.floor((Date.now() - cards[bedNumber].startTime) / 1000);
+                    const minutes = Math.floor(elapsed / 60);
+                    const seconds = elapsed % 60;
+                    cards[bedNumber].element.find('.timer').text(
+                        `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`
+                    );
+
+                    if (delayTimeEnable) {
+                        if (minutes > delayTime - 1) {
+                            cards[bedNumber].element.addClass('shining');
+                        } else {
+                            cards[bedNumber].element.removeClass('shining');
+                        }
+                    } else {
+                        cards[bedNumber].element.removeClass('shining');
+                    }
+
+                    if (callRepeat && (seconds === 0 || seconds === 30 ) && (minutes !== 0 || seconds !== 0)) {
+                        // Look up bed config for mute status & device id
+                        const bedConfig = bedList.find(b => b.room === bedNumber);
+                        const isMuted = bedConfig && bedConfig.muteBed;
+                        const deviceId = bedConfig ? bedConfig.device : 200;
+                        const isEmergencyCard = cards[bedNumber].element.hasClass('emergency');
+
+                        const value = cards[bedNumber].element.find('.hidden-field').val();
+                        if (!callRepeatBell && value && unitAudioOnly && value.charAt(0) === 'b') {
+                            // Sound-only mode: a bed call repeats as the Bed Audio file only.
+                            mainAudioQueue.push({announce: 'b', device: deviceId});
+                        } else if (!callRepeatBell && value) {
+                            // value is like "b101" / "t101" / "u101" / "v101"
+                            // If muted (and not emergency / not bypass), strip the prefix letter
+                            // and only push the digits.
+                            let toAnnounce = value;
+                            if (isMuted && !isEmergencyCard && !emergencyBypass) {
+                                toAnnounce = value.substring(1); // drop 'b'/'t'/'u'/'v'
+                                console.log('Repeat MUTED for bed:', bedNumber, '-> announcing digits only:', toAnnounce);
+                            }
+                            const arr = toAnnounce.split('').map(char => ({ announce: char, device: deviceId }));
+                            mainAudioQueue.push(...arr);
+                        } else {
+                            mainAudioQueue.push({announce: 'f', device: deviceId});
+                        }
+                    }
+                }, 1000);
+            }
+
+            function activateCard(bedNumber, sectionNumber, type, startAt, device) {
+                if (!cards[bedNumber]) {
+                    createCard(bedNumber, sectionNumber, type, true, startAt || null, device || null);
+                    return;
+                }
+                if (device) cards[bedNumber].device = device;
+
+                cards[bedNumber].element.removeClass('inactive');
+                cards[bedNumber].active = true;
+
+                if (type === 'emergency') {
+                    cards[bedNumber].type = 'emergency';
+                    cards[bedNumber].element.addClass('emergency');
+                    // Re-skin for the escalation: colour and icon both move
+                    // to the emergency setting.
+                    cards[bedNumber].element.css('--card-color', cardColorFor('emergency'));
+                    cards[bedNumber].element.find('.icon').html(`<img src='img/${emergencyIcon}' alt='Emergency'>`);
+                }
+
+                startTimer(bedNumber, startAt);
+                saveCards();
+            }
+
+            function deactivateCard(bedNumber) {
+                if (!cards[bedNumber]) return;
+
+                if (isDynamic) {
+                    clearInterval(cards[bedNumber].interval);
+                    cards[bedNumber].element.remove();
+                    delete cards[bedNumber];
+                } else {
+                    clearInterval(cards[bedNumber].interval);
+                    cards[bedNumber].interval = null;
+                    cards[bedNumber].element.addClass('inactive');
+                    cards[bedNumber].element.find('.timer').text('00:00');
+                    cards[bedNumber].active = false;
+                }
+
+                // Dequeue next waiting card
+                if (isDynamic && cardQueue.length > 0) {
+                    const next = cardQueue.shift();
+                    console.log('Dequeuing card:', next.bedNumber);
+                    createCard(next.bedNumber, next.sectionNumber, next.type, true, null, next.device);
+                }
+
+                saveCards();
+            }
+
+            // =============================================================
+            // EMERGENCY (CODE BLUE) FULL ANNOUNCEMENT
+            //
+            // Every time the emergency announcement is spoken - the first
+            // time AND every repeat - it is the COMPLETE sentence:
+            //
+            //     [Emergency / Code Blue voice]
+            //     [Room/Ward voice] [room digits]      (if the bed has a Room/Ward)
+            //     [Bed voice]       [bed digits]
+            //
+            // Example, room 12 bed 5:
+            //     Emergency ... Room ... 1 2 ... Bed ... 5   (pause, repeat)
+            //
+            // The "Emergency" word is whichever file is chosen in
+            // Settings > Emergency Audio (upload codeblue.wav in Manage
+            // Audio and pick it there to say "Code Blue").
+            // =============================================================
+
+            // true  = always say the room/ward number in an emergency, even
+            //         if "Announce Room/Ward Name" is switched off.
+            // false = follow the "Announce Room/Ward Name" setting.
+            const EMERGENCY_ALWAYS_SPEAK_ROOM = true;
+
+            // Pause between one full repeat and the next, in milliseconds.
+            const EMERGENCY_REPEAT_GAP_MS = 1500;
+
+            function buildEmergencySequence(data) {
+                const dev = data.device;
+                const seq = [];
+
+                // 1. "Emergency" / "Code Blue"
+                seq.push({ announce: 'e', device: dev });
+
+                // 2. Room/Ward word + room digits (skipped if no room)
+                const sec = String(data.section == null ? '' : data.section).trim();
+                if (sec !== '' && (EMERGENCY_ALWAYS_SPEAK_ROOM || announceSectionName)) {
+                    seq.push({ announce: 'x', device: dev });
+                    sec.split('').forEach(ch => seq.push({ announce: ch, device: dev }));
+                }
+
+                // 3. Bed word + bed digits
+                seq.push({ announce: 'b', device: dev });
+                String(data.bed == null ? '' : data.bed).split('')
+                    .forEach(ch => seq.push({ announce: ch, device: dev }));
+
+                return seq;
+            }
+
+            function playQueue(emergency=false) {
+                console.log("playqueue function",emergency);
+                if(emergency){
+                    if (emergencyAudioQueue.length === 0) {
+                        playing = false;
+                        emerId = 0;
+                        return;
+                    }
+                    // The queue can shrink (a call was reset) while the
+                    // pointer is part-way through - never run off the end.
+                    if (emerId >= emergencyAudioQueue.length) emerId = 0;
+
+                    playing = true;
+                    const thisIdx = emerId;
+                    const item = emergencyAudioQueue[emerId];
+                    currentIsMain = false;
+                    emerId = (emerId + 1) % emergencyAudioQueue.length;
+
+                    playAudio(item.announce, item.device, () => {
+                        if (emergencyAudioQueue.length === 0) {
+                            playing = false;
+                            return;
+                        }
+                        if (emerId === 0) {
+                            // One full pass finished: short pause, then
+                            // say the whole announcement again.
+                            setTimeout(() => {
+                                if (emergencyAudioQueue.length > 0) playQueue(true);
+                                else playing = false;
+                            }, EMERGENCY_REPEAT_GAP_MS);
+                        } else {
+                            playQueue(true);
+                        }
+                    }, item, () => {
+                        // Sound blocked: stay on this same clip, play it after the tap.
+                        emerId = thisIdx;
+                        playing = false;
+                    });
+                }
+                else{
+                    if (mainAudioQueue.length === 0) return;
+                    playing = true;
+                    const item = mainAudioQueue.shift();
+                    currentIsMain = true;
+                    playAudio(item.announce, item.device, () => {
+                        if (mainAudioQueue.length > 0) playQueue(emergency);
+                        else playing = false;
+                    }, item, () => {
+                        // Sound blocked: put the clip back at the FRONT so
+                        // nothing is lost - it plays right after the tap.
+                        mainAudioQueue.unshift(item);
+                        playing = false;
+                    });
+                }
+            }
+
+            // `item` is the whole queue entry (used by the per-unit voice code).
+            //
+            // `onBlocked` is called instead of `callback` when the browser is
+            // blocking sound: the caller keeps the clip so it is not lost.
+            function playAudio(announce, device, callback, item, onBlocked) {
+                let audio;
+                if (announce === 'b') audio = bed;
+                else if (announce === 'e') audio = emer;
+                else if (announce === 't') audio = extra1;
+                else if (announce === 'u') audio = extra2;
+                else if (announce === 'v') audio = extra3;
+                else if (announce === 'f') audio = bell;
+                else if (announce === 'x') audio = section;
+                else if (announce.length === 1) {
+                    const char = announce.toUpperCase();
+                    if (char >= 'A' && char <= 'Z') {
+                        audio = eSounds[char.charCodeAt(0) - 65 + 10];
+                    } else if (!isNaN(char)) {
+                        audio = eSounds[parseInt(char)];
+                    }
+                }
+
+                if (!audio) { callback(); return; }
+
+                // TABLET-SAFE PLAYBACK.
+                // 1) Preferred: the clip's pre-decoded copy in memory (Web
+                //    Audio) - starts instantly, no download, no per-clip
+                //    unlocking.
+                // 2) Fallback: the normal <audio> element.
+                // 3) Every clip has a watchdog, so the queue never freezes.
+                // 4) If the browser BLOCKS sound, the clip is kept (onBlocked)
+                //    and the "tap to turn on sound" message is shown, instead
+                //    of the announcement being silently skipped.
+                currentAudio = audio;
+                const url = audio.getAttribute('src') ? audio.src : '';
+                const label = announce + ' (' + (url || '?') + ')';
+                let done = false;
+                let usingElement = false;
+                let guard = null;
+                let node = null;
+
+                const cleanup = () => {
+                    done = true;
+                    clearTimeout(guard);
+                    audio.onended = null;
+                    audio.onerror = null;
+                    audio.onplaying = null;
+                    if (cancelCurrent === cancel) cancelCurrent = null;
+                };
+                const finish = () => {
+                    if (done) return;
+                    cleanup();
+                    callback();
+                };
+                // Stops this clip WITHOUT moving the queue on (used when an
+                // emergency cuts a normal announcement off).
+                const cancel = () => {
+                    if (done) return;
+                    cleanup();
+                    try { if (node) node.stop(); } catch (e) {}
+                    try { audio.pause(); } catch (e) {}
+                };
+                const blocked = () => {
+                    if (done) return;
+                    cleanup();
+                    try { audio.pause(); } catch (e) {}
+                    soundBlocked = true;
+                    showSoundOverlay();
+                    if (onBlocked) onBlocked(); else callback();
+                };
+                cancelCurrent = cancel;
+
+                function playElement() {
+                    if (done || usingElement) return;
+                    usingElement = true;
+                    clearTimeout(guard);
+                    audio.onended = finish;
+                    audio.onerror = () => { dbg('audio error: ' + label); finish(); };
+                    audio.onplaying = () => {
+                        clearTimeout(guard);
+                        const d = (isFinite(audio.duration) && audio.duration > 0) ? audio.duration * 1000 : 10000;
+                        guard = setTimeout(() => { dbg('audio stuck, skipped: ' + label); try { audio.pause(); } catch (e) {} finish(); }, d + 1500);
+                    };
+                    guard = setTimeout(() => { dbg('audio did not start, skipped: ' + label); try { audio.pause(); } catch (e) {} finish(); }, 4000);
+
+                    try { audio.currentTime = 0; } catch (e) {}
+                    let pr;
+                    try { pr = audio.play(); } catch (e) { dbg('play() threw: ' + label + ' ' + e); finish(); return; }
+                    if (pr && pr.catch) {
+                        pr.catch(err => {
+                            if (err && err.name === 'NotAllowedError') {
+                                dbg('sound blocked by the browser - waiting for a tap: ' + label);
+                                blocked();
+                            } else {
+                                dbg('play() failed: ' + label + ' - ' + (err && err.name ? err.name : err));
+                                finish();
+                            }
+                        });
+                    }
+                }
+
+                // Sound engine running -> play the in-memory copy.
+                if (ac && ac.state === 'running' && url) {
+                    // If the file is somehow still not loaded after 6 s, use
+                    // the normal element instead of waiting forever.
+                    guard = setTimeout(() => { dbg('clip slow to load, using fallback: ' + label); playElement(); }, 6000);
+                    loadBuffer(url).then(buf => {
+                        if (done || usingElement) return;
+                        clearTimeout(guard);
+                        if (ac.state !== 'running') { playElement(); return; }
+                        node = ac.createBufferSource();
+                        node.buffer = buf;
+                        node.connect(ac.destination);
+                        node.onended = finish;
+                        guard = setTimeout(() => {
+                            dbg('clip stuck, skipped: ' + label);
+                            try { node.stop(); } catch (e) {}
+                            finish();
+                        }, buf.duration * 1000 + 1500);
+                        node.start(0);
+                    }).catch(err => {
+                        if (done || usingElement) return;
+                        clearTimeout(guard);
+                        dbg('could not decode, using fallback: ' + label + ' ' + err);
+                        playElement();
+                    });
+                    return;
+                }
+
+                // Sound engine not running yet (no tap so far): try the
+                // normal element - a kiosk browser with autoplay allowed
+                // plays it; otherwise blocked() keeps it for after the tap.
+                playElement();
+            }
+
+            // Show the last known settings (title, logos, colours, card
+            // size) at once, so a refresh never shows an empty or default
+            // board while the server is being asked.
+            try {
+                const cachedOptions = JSON.parse(localStorage.getItem('ncs.options') || 'null');
+                if (cachedOptions) render(cachedOptions);
+            } catch (e) {}
+
+            // ===== LOAD DATA IN CORRECT ORDER =====
+            // Step 1: Load options
+            $.get('/options', function(optionsData) {
+                render(optionsData);
+
+                // Step 2: Load beds BEFORE setting up socket listeners
+                $.get('/beds', function(bedsData) {
+                    bedList = bedsData;
+                    console.log('bedList loaded:', bedList);
+
+                    if (!isDynamic) {
+                        renderStaticBeds();
+                    }
+
+                    // Bring back the calls that were on screen before the
+                    // refresh (no announcement is replayed).
+                    restoreCards();
+
+                    // Step 3: NOW set up socket listeners (bedList is ready)
+                    socket.on('mute', (data) => {
+                        mainAudioQueue = [];
+                    });
+
+                    // Settings were saved. The server sends the whole
+                    // options object, so the board re-skins itself on the
+                    // spot - press Save Options and the wall screen changes
+                    // bar colours, title and logos without anyone
+                    // reloading it.
+                    socket.on('optionsUpdate', function (data) {
+                        if (!data) return;
+                        console.log('[options] settings saved - re-applying to the display');
+                        render(data);
+                    });
+
+                    // The Pi's audio output (TV / Speaker / Both) was
+                    // switched from Settings. Rebuild the announcement
+                    // Audio() elements so the NEXT call plays on the
+                    // output that is current now.
+                    socket.on('audioOutputChanged', function (data) {
+                        console.log('[audio] output switched to', data.output, '- rebinding announcement audio');
+                        rebindAudioElements();
+                    });
+
+                    socket.on('deviceUpdate', (data) => {
+                        if (data.status !== 0) {
+                            let callType = "call";
+                            if (data.status === 1) callType = "call";
+                            else if (data.status === 2) callType = "extra1";
+                            else if (data.status === 3) callType = "extra2";
+                            else if (data.status === 4) callType = "extra3";
+                            else if (data.status === 5) callType = "emergency";
+                            else if (data.status === 6) callType = "extra4";
+
+                            activateCard(data.bed, data.section, callType, undefined, data.device);
+
+                            // Update battery & RSSI icons
+                            if (cards[data.bed]) {
+                                const cardEl = cards[data.bed].element;
+                                const signalDiv = cardEl.find('.signal-icons');
+
+                                let html = '';
+
+                                if (data.battery !== undefined) {
+                                    let batteryIcon = "battery.png";
+
+                                    if (data.battery >= 76) {
+                                        batteryIcon = "1.png";
+                                    } else if (data.battery >= 51) {
+                                        batteryIcon = "2.png";
+                                    } else if (data.battery >= 25) {
+                                        batteryIcon = "3.png";
+                                    } else if (data.battery >= 10) {
+                                        batteryIcon = "4.png";
+                                    } else {
+                                        batteryIcon = "5.png";
+                                    }
+
+                                    html += `<img src="img/${batteryIcon}" title="${data.battery}%">`;
+                                    html += `<span title="Battery">${data.battery}%</span>`;
+                                }
+
+                                if (data.rssi !== undefined) {
+                                    html += `<img src="img/signal.png" title="${data.rssi}">`;
+                                    html += `<span title="Signal">${data.rssi}</span>`;
+                                }
+
+                                if (html !== '') {
+                                    signalDiv.html(html).show();
+                                } else {
+                                    signalDiv.hide();
+                                }
+                            }
+
+                            // CHECK IF BED IS MUTED - bedList is NOW guaranteed to be populated
+                            const bedConfig = bedList.find(b => b.device === data.device);
+                            const isMuted = bedConfig && bedConfig.muteBed;
+
+                            console.log('Device:', data.device, 'BedConfig:', bedConfig, 'isMuted:', isMuted);
+
+                            if (emergencyBypass || data.status === 5) {
+                                // EMERGENCY: full announcement, room digits + bed digits,
+                                // and the SAME full announcement on every repeat.
+                                //
+                                // emerId is deliberately NOT reset here, so a sequence
+                                // that is being spoken right now is not cut in the middle.
+                                // Any old copy of this device is removed first so it is
+                                // never queued twice (e.g. nurse call escalated to emergency).
+                                emergencyAudioQueue = emergencyAudioQueue.filter(i => i.device !== data.device);
+                                emergencyAudioQueue.push(...buildEmergencySequence(data));
+
+                                // EMERGENCY VOICE MUST COME FIRST.
+                                // The same bed's earlier normal call ("Bed 5") may still be
+                                // waiting in the normal queue or be speaking right now.
+                                // Remove it, and cut off a normal announcement that is
+                                // mid-speech, so the emergency voice is the first thing heard.
+                                mainAudioQueue = mainAudioQueue.filter(i => i.device !== data.device);
+                                if (playing && currentIsMain && currentAudio) {
+                                    try {
+                                        if (cancelCurrent) cancelCurrent();
+                                        else { currentAudio.onended = null; currentAudio.pause(); }
+                                    } catch (e) {}
+                                    playing = false;   // the 100 ms timer now starts the emergency queue
+                                }
+                            } else {
+                                // SOUND-ONLY BED CALL (Settings > "Bed call: play Bed Audio only").
+                                // A bed call plays just the chosen Bed Audio file (for example a
+                                // bell) - no room name, no "Bed", no number.
+                                if (data.status === 1 && unitAudioOnly) {
+                                    mainAudioQueue.push({announce: 'b', device: data.device});
+                                } else {
+                                // Normal call path. If muted, skip prefix word (bed/toilet/etc.)
+                                // and skip the section announce - but ALWAYS play the digits.
+                                if (!isMuted) {
+                                    if (announceSectionName && data.section.trim() !== "") {
+                                        const ax = data.section.split('').map(char => ({ announce: char, device: data.device }));
+                                        mainAudioQueue.push({announce: "x", device: data.device});
+                                        mainAudioQueue.push(...ax);
+                                    }
+                                    if (data.status === 1) mainAudioQueue.push({announce: 'b', device: data.device});
+                                    else if (data.status === 2) mainAudioQueue.push({announce: 't', device: data.device});
+                                    else if (data.status === 3) mainAudioQueue.push({announce: 'u', device: data.device});
+                                    else if (data.status === 4) mainAudioQueue.push({announce: 'v', device: data.device});
+                                    else if (data.status === 5) mainAudioQueue.push({announce: 'e', device: data.device});
+                                } else {
+                                    console.log('MUTED - skipping prefix word for device:', data.device, '- digits will still play for bed:', data.bed);
+                                }
+
+                                // Always queue the bed-number digits (muted or not)
+                                const arr = data.bed.split('').map(char => ({ announce: char, device: data.device }));
+                                mainAudioQueue.push(...arr);
+                                }
+                            }
+                        } else {
+                            deactivateCard(data.bed);
+                            mainAudioQueue = mainAudioQueue.filter(item => item.device !== data.device);
+                            emergencyAudioQueue = emergencyAudioQueue.filter(item => item.device !== data.device);
+                            // If the emergency queue is now empty, start fresh next time.
+                            if (emergencyAudioQueue.length === 0) emerId = 0;
+                        }
+
+                        // Update TAT + Call Count if enabled
+                        if (enableTat && data.TAT !== undefined && data.callCount !== undefined) {
+                            min = Math.floor(parseFloat(data.TAT)/60)
+                            minute = min.toString()
+                            if(min<10){
+                                minute = '0'+min
+                            }
+                            sec = Math.floor(parseFloat(data.TAT))%60
+                            second = sec.toString()
+                            if(sec<10){
+                                second = '0'+second
+                            }
+                            $('#tatValue').text(`${minute}:${second}`);
+                            $('#callCountValue').text(data.callCount);
+                        }
+                    });
+                });
+            });
+
+            setInterval(() => {
+                // While sound is blocked, wait for the tap instead of
+                // retrying every 100 ms; the waiting clips play right after.
+                if (!playing && !soundBlocked && (mainAudioQueue.length > 0 || emergencyAudioQueue.length > 0)) {
+                    if (emergencyAudioQueue.length > 0) {
+                        playQueue(true);
+                    } else {
+                        playQueue();
+                    }
+                }
+            }, 100);
+        });
+    </script>
+</body>
+</html>

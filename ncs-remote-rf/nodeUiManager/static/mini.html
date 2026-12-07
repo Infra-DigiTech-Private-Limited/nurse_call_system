@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sakra Hospital - Nurse Calling System</title>
+    <script src="js/jquery.js"></script>
+    <script src="js/socket.io.js"></script>
+    <style>
+        /* =============================================================
+           Wall-display board. Blue is the primary colour, each call type
+           keeps its own accent, and everything is sized to stay readable
+           from across the nurse station.
+
+           NOTE: no color-mix() anywhere. The Chromium shipped on
+           Raspberry Pi OS Bullseye does not support it, so every tinted
+           surface built with it silently renders transparent on the very
+           screen this page runs on. Plain rgba()/hex only.
+           ============================================================= */
+        :root {
+            /* blues - primary */
+            --blue-900: #0b2452;
+            --blue-800: #123a7a;
+            --blue-700: #1b4fa8;
+            --blue-600: #2563eb;
+            --blue-100: #dbe7fb;
+            --blue-050: #f1f6fd;
+
+            --bg:      #eff3fa;
+            --surface: #ffffff;
+            --line:    #dfe8f5;
+            --ink:     #0f2340;
+            --ink-soft:#35507a;
+            --muted:   #64809c;
+
+            /* call-type accents */
+            --nurse:    #d97706;   /* nurse call     - amber  */
+            --toilet:   #0891b2;   /* extraText1     - cyan   */
+            --house:    #059669;   /* extraText2     - green  */
+            --pantry:   #7c3aed;   /* extraText3     - violet */
+            --extra4:   #0d9488;   /* extraText4     - teal   */
+            --emer:     #e11d48;
+            --overdue:  #ea580c;
+            --ok:       #16a34a;
+
+            --radius-lg: 18px;
+            --radius-md: 14px;
+
+            --font-display: ui-monospace, "SF Mono", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+            --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        html, body { height: 100%; }
+
+        body {
+            font-family: var(--font-body);
+            background: var(--bg);
+            background-image:
+                radial-gradient(900px 420px at 90% -10%, #e2ecff 0%, rgba(226,236,255,0) 62%),
+                radial-gradient(700px 380px at 0% 4%, #e8efff 0%, rgba(232,239,255,0) 58%);
+            background-attachment: fixed;
+            color: var(--ink);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* ---------------- header ---------------- */
+        header {
+            position: relative;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 16px clamp(16px, 3vw, 38px);
+            background: linear-gradient(135deg, var(--blue-900) 0%, var(--blue-700) 55%, var(--blue-600) 100%);
+            box-shadow: 0 8px 22px rgba(11, 36, 82, .20);
+            flex-wrap: wrap;
+            z-index: 2;
+        }
+        header::after {
+            content: '';
+            position: absolute;
+            top: -170px; right: -80px;
+            width: 430px; height: 430px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, .07);
+            pointer-events: none;
+        }
+
+        .brand {
+            position: relative;
+            z-index: 1;
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            min-width: 0;
+        }
+        .brand__logo {
+            height: clamp(34px, 4.4vw, 52px);
+            width: auto;
+            object-fit: contain;
+            flex: none;
+            background: #fff;
+            border-radius: 10px;
+            padding: 5px 8px;
+        }
+        .brand__logo[src$="BLANK.png"] { display: none; }
+        .brand__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .brand__eyebrow {
+            font-size: .72rem;
+            font-weight: 700;
+            letter-spacing: .16em;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, .68);
+        }
+        .brand__title {
+            font-size: clamp(1.2rem, 2.6vw, 1.85rem);
+            font-weight: 700;
+            letter-spacing: -.01em;
+            white-space: nowrap;
+            color: #fff;
+        }
+
+        .clock {
+            position: relative;
+            z-index: 1;
+            text-align: right;
+            line-height: 1.15;
+            padding: 8px 16px;
+            border-radius: var(--radius-md);
+            background: rgba(255, 255, 255, .12);
+            border: 1px solid rgba(255, 255, 255, .2);
+        }
+        .clock__time {
+            font-family: var(--font-display);
+            font-size: clamp(1.25rem, 2.8vw, 2rem);
+            font-weight: 700;
+            letter-spacing: .01em;
+            color: #fff;
+            font-variant-numeric: tabular-nums;
+        }
+        .clock__date {
+            font-size: .76rem;
+            font-weight: 600;
+            color: rgba(255, 255, 255, .7);
+        }
+
+        /* ---------------- main grid ---------------- */
+        main {
+            flex: 1;
+            padding: clamp(16px, 2.2vw, 30px);
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+            grid-auto-flow: row dense;
+            align-content: start;
+            gap: clamp(12px, 1.5vw, 20px);
+        }
+
+        /* ---------------- call card ---------------- */
+        .card {
+            order: 0;
+            position: relative;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            gap: 18px;
+            padding: 18px 20px;
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-left: 7px solid var(--card-color, var(--nurse));
+            border-radius: var(--radius-lg);
+            box-shadow: 0 4px 14px rgba(15, 35, 64, .07);
+            transition: box-shadow .25s ease, transform .25s ease;
+            animation: cardIn .3s ease;
+        }
+        @keyframes cardIn {
+            from { opacity: 0; transform: translateY(-8px); }
+            to   { opacity: 1; transform: none; }
+        }
+
+        .card__icon {
+            position: relative;
+            flex: none;
+            width: clamp(56px, 6.5vw, 74px);
+            height: clamp(56px, 6.5vw, 74px);
+            border-radius: var(--radius-md);
+            background: var(--blue-050);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        /* tint layer - gives the tile the call-type colour at low strength
+           without needing color-mix(), which this browser may not have */
+        .card__icon::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: inherit;
+            background: var(--card-color, var(--nurse));
+            opacity: .13;
+        }
+        .card__icon img {
+            position: relative;
+            z-index: 1;
+            width: 58%;
+            height: 58%;
+            object-fit: contain;
+        }
+
+        .card__body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+
+        .card__label {
+            display: inline-block;
+            align-self: flex-start;
+            font-size: .7rem;
+            font-weight: 800;
+            letter-spacing: .13em;
+            text-transform: uppercase;
+            color: var(--card-color, var(--nurse));
+        }
+        .card__number {
+            font-family: var(--font-display);
+            font-size: clamp(1.9rem, 4vw, 2.9rem);
+            font-weight: 700;
+            line-height: 1.05;
+            letter-spacing: -.01em;
+            color: var(--ink);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .card__timer {
+            font-family: var(--font-display);
+            font-size: clamp(.85rem, 1.5vw, 1.05rem);
+            font-weight: 600;
+            color: var(--muted);
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* ---- escalation: the longer a call waits, the louder the card ---- */
+        .card[data-urgency="aging"] {
+            box-shadow: 0 6px 18px rgba(234, 88, 12, .16);
+            border-top-color: #fbd9bd;
+            border-right-color: #fbd9bd;
+            border-bottom-color: #fbd9bd;
+        }
+        .card[data-urgency="aging"] .card__timer { color: var(--overdue); font-weight: 700; }
+
+        .card[data-urgency="urgent"] {
+            border-top-color: #f8c3ce;
+            border-right-color: #f8c3ce;
+            border-bottom-color: #f8c3ce;
+            box-shadow: 0 0 0 2px rgba(225, 29, 72, .35), 0 6px 20px rgba(225, 29, 72, .16);
+            animation: pulse 1.7s ease-in-out infinite;
+        }
+        .card[data-urgency="urgent"] .card__timer { color: var(--emer); font-weight: 700; }
+
+        /* ---- emergency always wins: red, front of the queue, pulsing ---- */
+        .card.emergency {
+            order: -1;
+            --card-color: var(--emer);
+            background: linear-gradient(180deg, #fff2f5 0%, #ffffff 62%);
+            border-color: #f6b8c6;
+            border-left-color: var(--emer);
+            box-shadow: 0 0 0 2px rgba(225, 29, 72, .5), 0 8px 24px rgba(225, 29, 72, .2);
+            animation: pulse 1.3s ease-in-out infinite;
+        }
+        .card.emergency .card__number { color: #9f1239; }
+        .card.emergency .card__timer  { color: var(--emer); font-weight: 700; }
+        /* createCard() writes --card-color as an INLINE style, and inline
+           always beats the class rule above - so the label and the icon
+           tint have to be pointed at the emergency colour explicitly,
+           otherwise an escalated call keeps its old amber/cyan accent. */
+        .card.emergency .card__label { color: var(--emer); }
+        .card.emergency .card__icon::before { background: var(--emer); opacity: .15; }
+
+        @keyframes pulse {
+            0%, 100% { box-shadow: 0 0 0 2px rgba(225, 29, 72, .45), 0 8px 24px rgba(225, 29, 72, .16); }
+            50%      { box-shadow: 0 0 0 8px rgba(225, 29, 72, .12), 0 8px 24px rgba(225, 29, 72, .16); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .card, .card.emergency, .card[data-urgency="urgent"] { animation: none !important; }
+        }
+
+        /* ---------------- empty state ---------------- */
+        .empty-state {
+            grid-column: 1 / -1;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            padding: 12vh 20px;
+            color: var(--muted);
+            text-align: center;
+        }
+        .empty-state.is-visible { display: flex; }
+        .empty-state__mark {
+            width: 78px; height: 78px;
+            border-radius: 50%;
+            background: #e7f7ee;
+            border: 1px solid #c9ebd8;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .empty-state svg { width: 40px; height: 40px; color: var(--ok); }
+        .empty-state__title {
+            font-size: clamp(1.15rem, 2.2vw, 1.5rem);
+            font-weight: 700;
+            color: var(--ink);
+        }
+        .empty-state__sub { font-size: .92rem; }
+
+        /* ---------------- mobile ---------------- */
+        @media (max-width: 640px) {
+            header { padding: 13px 15px; gap: 10px; }
+            .clock { text-align: left; padding: 6px 12px; }
+            main { grid-template-columns: 1fr; padding: 14px; gap: 11px; }
+            .card { padding: 14px; gap: 13px; }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="brand">
+            <img class="brand__logo" src="img/BLANK.png" alt="">
+            <div class="brand__text">
+                <span class="brand__eyebrow" id="siteName">Sakra Hospital</span>
+                <span class="brand__title">Live Calls</span>
+            </div>
+        </div>
+        <div class="clock">
+            <div class="clock__time" id="clock">--:--</div>
+            <div class="clock__date" id="date">&nbsp;</div>
+        </div>
+    </header>
+
+    <main id="cardContainer">
+        <div class="empty-state is-visible" id="emptyState">
+            <div class="empty-state__mark">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M20 6L9 17l-5-5"/>
+                </svg>
+            </div>
+            <div class="empty-state__title">All clear</div>
+            <div class="empty-state__sub">No active calls right now.</div>
+        </div>
+    </main>
+
+    <script>
+        $(document).ready(function() {
+            const socket = io();
+            const cardContainer = $('#cardContainer');
+            const emptyState = $('#emptyState');
+            const cards = {};
+
+            // Everything the settings page controls - names, icons and
+            // audio files - is read from here, so renaming "Pantry" to
+            // "Kitchen" in Settings renames it on this board too.
+            let displayOptions = {};
+
+            // Load sounds. The sources are replaced once /options arrives.
+            const bell   = new Audio('voice/bell1.wav');
+            const bed    = new Audio('voice/bed.wav');
+            const emer   = new Audio('voice/emergency.wav');
+            const toilet = new Audio('voice/toilet.wav');
+            const house  = new Audio('voice/toilet.wav');
+            const pantry = new Audio('voice/toilet.wav');
+            let emerIndex = 0;
+            const eSounds = [];
+
+            // Generate audio elements for e0 to e9
+            for (let i = 0; i < 10; i++) {
+                eSounds[i] = new Audio(`voice/eng/${i}.wav`);
+            }
+
+            let mainAudioQueue = [];
+            let emergencyAudioQueue = [];
+            let playing = false;
+
+            function updateClock() {
+                const now = new Date();
+                const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+                const date = now.toLocaleDateString('en-US', options);
+                const hours = now.getHours();
+                const minutes = now.getMinutes();
+                const ampm = hours >= 12 ? 'PM' : 'AM';
+                const formattedHours = hours % 12 || 12;
+                const formattedMinutes = minutes < 10 ? '0' + minutes : minutes;
+                $('#date').text(date);
+                $('#clock').text(`${formattedHours}:${formattedMinutes} ${ampm}`);
+            }
+
+            setInterval(updateClock, 1000);
+            updateClock();
+
+            // How long a call can sit before the card escalates its look.
+            const AGING_AFTER_SEC  = 120;   // 2 min - timer turns orange
+            const URGENT_AFTER_SEC = 300;   // 5 min - pulses like an emergency
+
+            function refreshEmptyState() {
+                const count = Object.keys(cards).length;
+                emptyState.toggleClass('is-visible', count === 0);
+            }
+
+            // =============================================================
+            // CALL TYPES
+            //
+            // The backend sends a numeric status with every deviceUpdate,
+            // and GET /beds stores the same number against the bed:
+            //
+            //   1 = nurse call    -> unitText      / nurseCallIcon
+            //   2 = extra 1       -> extraText1    / extraIcon1   (Toilet)
+            //   3 = extra 2       -> extraText2    / extraIcon2   (House Keeping)
+            //   4 = extra 3       -> extraText3    / extraIcon3   (Pantry)
+            //   5 = emergency     -> emergencyText / emergencyIcon
+            //   6 = extra 4       -> extraText4    / nurseCallIcon
+            //
+            // 3, 4 and 6 used to be missing here, which is why House
+            // Keeping and Pantry calls never produced a card.
+            // =============================================================
+            function statusToType(status) {
+                switch (Number(status)) {
+                    case 2:  return 'toilet';
+                    case 3:  return 'house';
+                    case 4:  return 'pantry';
+                    case 5:  return 'emergency';
+                    case 6:  return 'extra4';
+                    default: return 'call';
+                }
+            }
+
+            // A blank/missing setting falls back to a sensible English name
+            // rather than showing "extra2" or an empty label.
+            function opt(value, fallback) {
+                return (value !== undefined && value !== null && String(value).trim() !== '')
+                    ? String(value).trim() : fallback;
+            }
+
+            function typeMeta(type) {
+                const o = displayOptions || {};
+                switch (type) {
+                    case 'toilet':
+                        return { label: opt(o.extraText1, 'Toilet'), color: 'var(--toilet)',
+                                 icon: 'img/' + opt(o.extraIcon1, 'toilet.png') };
+                    case 'house':
+                        return { label: opt(o.extraText2, 'House Keeping'), color: 'var(--house)',
+                                 icon: 'img/' + opt(o.extraIcon2, 'nurse.png') };
+                    case 'pantry':
+                        return { label: opt(o.extraText3, 'Pantry'), color: 'var(--pantry)',
+                                 icon: 'img/' + opt(o.extraIcon3, 'nurse.png') };
+                    case 'extra4':
+                        return { label: opt(o.extraText4, 'Extra Call'), color: 'var(--extra4)',
+                                 icon: 'img/' + opt(o.nurseCallIcon, 'nurse.png') };
+                    case 'emergency':
+                        return { label: opt(o.emergencyText, 'Emergency'), color: 'var(--emer)',
+                                 icon: 'img/' + opt(o.emergencyIcon, 'EM.png') };
+                    default:
+                        return { label: opt(o.unitText, 'Bed'), color: 'var(--nurse)',
+                                 icon: 'img/' + opt(o.nurseCallIcon, 'nurse.png') };
+                }
+            }
+
+            // Which announcement code each call type uses in the audio
+            // queue. Kept next to typeMeta so a new call type only has to
+            // be described in these two places.
+            function typeAnnounceCode(type) {
+                switch (type) {
+                    case 'toilet':    return 'T';
+                    case 'house':     return 'H';
+                    case 'pantry':    return 'P';
+                    case 'emergency': return 'E';
+                    case 'extra4':    return 'B';   // no audio of its own
+                    default:          return 'B';
+                }
+            }
+
+            function createCard(bedNumber, type) {
+                const meta = typeMeta(type);
+
+                const card = $('<div>')
+                    .addClass('card')
+                    .attr('id', `bed-${bedNumber}`)
+                    .attr('data-urgency', 'fresh')
+                    .css('--card-color', meta.color);
+
+                const icon = $('<div>').addClass('card__icon')
+                    .html(`<img src="${meta.icon}" alt="">`);
+
+                const body = $('<div>').addClass('card__body');
+                const label = $('<div>').addClass('card__label').text(meta.label);
+                const number = $('<div>').addClass('card__number').text(bedNumber);
+                const timer = $('<div>').addClass('card__timer').text('Waiting 00:00');
+
+                body.append(label, number, timer);
+                card.append(icon, body);
+                cardContainer.append(card);
+
+                cards[bedNumber] = {
+                    element: card,
+                    startTime: Date.now(),
+                    interval: setInterval(() => {
+                        const elapsed = Math.floor((Date.now() - cards[bedNumber].startTime) / 1000);
+                        const minutes = Math.floor(elapsed / 60);
+                        const seconds = elapsed % 60;
+                        timer.text(`Waiting ${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`);
+
+                        if (!card.hasClass('emergency')) {
+                            const urgency = elapsed >= URGENT_AFTER_SEC ? 'urgent'
+                                          : elapsed >= AGING_AFTER_SEC  ? 'aging'
+                                          : 'fresh';
+                            card.attr('data-urgency', urgency);
+                        }
+                    }, 1000)
+                };
+
+                refreshEmptyState();
+            }
+
+            // Applies the emergency look to an already-created card. Used
+            // both by the live 'deviceUpdate' handler and by the initial
+            // page-load reconstruction below, so the two stay in sync.
+            function markEmergency(bedNumber) {
+                if (!cards[bedNumber]) return;
+                const meta = typeMeta('emergency');
+                const c = cards[bedNumber];
+                c.element.addClass('emergency').attr('data-urgency', 'urgent');
+                c.element.find('.card__label').text(meta.label);
+                c.element.find('.card__icon').html(`<img src="${meta.icon}" alt="">`);
+            }
+
+            function removeCard(bedNumber) {
+                if (!cards[bedNumber]) return;
+                clearInterval(cards[bedNumber].interval);
+                cards[bedNumber].element.remove();
+                delete cards[bedNumber];
+                refreshEmptyState();
+            }
+
+            // On a fresh page load there have been no 'deviceUpdate' events
+            // yet, so without this the board shows "All clear" even when
+            // calls are already active. GET /beds reflects live status, so
+            // rebuild whatever's already in progress before the socket
+            // takes over for anything that happens next.
+            //
+            // The elapsed timer is restored from callStart when the server
+            // sends it, so a page refresh no longer resets every card to
+            // 00:00.
+            function loadActiveCalls() {
+                $.getJSON('beds')
+                    .done(function (beds) {
+                        (beds || []).forEach(function (b) {
+                            const status = Number(b.status);
+                            if (!status) return;
+
+                            createCard(b.room, statusToType(status));
+                            if (status === 5) markEmergency(b.room);
+
+                            if (b.callStart && cards[b.room]) {
+                                cards[b.room].startTime = Number(b.callStart) * 1000;
+                            }
+                        });
+                    })
+                    .fail(function () {
+                        console.error('Could not load current call status.');
+                    });
+            }
+
+            socket.on('deviceUpdate', (data) => {
+                console.log(data);
+                if (!data) return;
+                const status = Number(data.status);
+
+                if (status === 0) {
+                    playing = false;
+                    emergencyAudioQueue = emergencyAudioQueue.filter(item => item.device !== data["device"]);
+                    mainAudioQueue = mainAudioQueue.filter(item => item.device !== data["device"]);
+                    removeCard(data.bed);
+                    emerIndex = 0;
+                    return;
+                }
+
+                const type = statusToType(status);
+                const digits = String(data["bed"] || '').split('')
+                    .map(char => ({ announce: char, device: data["device"] }));
+
+                if (status === 5) {
+                    // An emergency is an escalation of a call that is
+                    // already on screen, so the card is re-skinned rather
+                    // than created from scratch. If nothing is there (the
+                    // display started after the call), build it first.
+                    if (!cards[data.bed]) createCard(data.bed, 'call');
+                    markEmergency(data.bed);
+                    emergencyAudioQueue.push({ announce: 'E', device: data["device"] });
+                    emergencyAudioQueue.push(...digits);
+                } else {
+                    if (!cards[data.bed]) createCard(data.bed, type);
+                    mainAudioQueue.push({ announce: typeAnnounceCode(type), device: data["device"] });
+                    mainAudioQueue.push(...digits);
+                }
+
+                try { bell.play(); } catch (e) { /* autoplay blocked */ }
+            });
+
+            // ---- settings ----
+            // Options are fetched FIRST: cards built before they arrive
+            // would fall back to the built-in English names and icons.
+            function applyOptions(o) {
+                displayOptions = o || {};
+
+                if (displayOptions.title) $('#siteName').text(displayOptions.title);
+                if (displayOptions.topLogo) $('.brand__logo').attr('src', `img/${displayOptions.topLogo}`);
+
+                bed.src    = 'voice/' + opt(displayOptions.unitAudio,      'bed.wav');
+                emer.src   = 'voice/' + opt(displayOptions.emergencyAudio, 'emergency.wav');
+                toilet.src = 'voice/' + opt(displayOptions.extraAudio1,    'toilet.wav');
+                house.src  = 'voice/' + opt(displayOptions.extraAudio2,    'toilet.wav');
+                pantry.src = 'voice/' + opt(displayOptions.extraAudio3,    'toilet.wav');
+            }
+
+            $.getJSON('options')
+                .done(applyOptions)
+                .fail(function () { applyOptions({}); })
+                .always(function () {
+                    loadActiveCalls();
+                });
+
+            // A settings save renames call types live - rebuild the labels
+            // on the cards already up.
+            socket.on('optionsUpdate', function (o) {
+                applyOptions(o);
+                Object.keys(cards).forEach(function (bedNumber) {
+                    const c = cards[bedNumber];
+                    const isEmergency = c.element.hasClass('emergency');
+                    if (isEmergency) markEmergency(bedNumber);
+                });
+            });
+
+            playRegular = function() {
+                if (mainAudioQueue.length > 0) {
+                    playing = true;
+                    let item = mainAudioQueue.shift();
+                    let toAnnounce = item.announce;
+                    let toPlay;
+                    if (toAnnounce == "B") {
+                        toPlay = bed;
+                    }
+                    else if (toAnnounce == "T") {
+                        toPlay = toilet;
+                    }
+                    else if (toAnnounce == "H") {
+                        toPlay = house;
+                    }
+                    else if (toAnnounce == "P") {
+                        toPlay = pantry;
+                    }
+                    else {
+                        toPlay = eSounds[parseInt(toAnnounce)];
+                    }
+                    if (!toPlay) { playRegular(); return; }
+                    toPlay.play().then(() => {
+                        toPlay.onended = playRegular;
+                    }).catch(() => { playRegular(); });
+                }
+                else {
+                    playing = false;
+                }
+            };
+            playEmer = function() {
+                console.log("play emer function");
+                console.log(emergencyAudioQueue);
+                console.log("emerindex", emerIndex);
+                if (emerIndex > emergencyAudioQueue.length - 1) {
+                    emerIndex = 0;
+                    playing = false;
+                }
+                if (emergencyAudioQueue.length > 0) {
+                    playing = true;
+                    let toAnnounce = emergencyAudioQueue[emerIndex].announce;
+                    let toPlay;
+                    if (toAnnounce == "E") {
+                        toPlay = emer;
+                    }
+                    else {
+                        toPlay = eSounds[parseInt(toAnnounce)];
+                    }
+                    if (!toPlay) { playing = false; return; }
+                    toPlay.play().then(() => {
+                        toPlay.onended = playEmer;
+                    }).catch(() => { playing = false; });
+                }
+                else {
+                    playing = false;
+                }
+                if (emergencyAudioQueue.length) {
+                    emerIndex = (emerIndex + 1) % (emergencyAudioQueue.length);
+                }
+                else {
+                    emerIndex = 0;
+                }
+            };
+            // setInterval(function(){
+            //     if(!playing){
+            //         if(emergencyAudioQueue.length>0){
+            //             playEmer()
+            //         }
+            //         else if(mainAudioQueue.length>0){
+            //             playRegular()
+            //         }
+            //     }
+            // },1000);
+
+        });
+    </script>
+</body>
+</html>

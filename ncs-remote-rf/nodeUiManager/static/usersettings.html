@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sakra Hospital - User Settings</title>
+
+  <link href="css/bootstrap.css" rel="stylesheet">
+  <script src="js/jquery.js"></script>
+  <script src="js/socket.io.js"></script>
+  <script src="js/bootstrap.js"></script>
+
+  <style>
+    body {
+      background-color: #f7f9fb;
+      font-family: "Segoe UI", sans-serif;
+    }
+    .container {
+      max-width: 760px;
+      margin-top: 60px;
+      background: white;
+      border-radius: 12px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+      padding: 30px 40px;
+    }
+    .header { text-align: center; margin-bottom: 30px; }
+    .header h2 {
+      color: #007bff;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+    .form-section { margin-bottom: 30px; }
+    .form-section h5 {
+      color: #333;
+      border-bottom: 2px solid #007bff;
+      display: inline-block;
+      padding-bottom: 4px;
+      margin-bottom: 15px;
+    }
+    .btn { min-width: 120px; }
+    #reportOutput {
+      max-height: 340px;
+      overflow-y: auto;
+      background: #f8f9fa;
+      border-radius: 6px;
+      padding: 10px;
+      font-size: 0.9rem;
+    }
+    #reportOutput table { margin-bottom: 0; font-size: 0.85rem; }
+    .retention-note { font-size: 0.85rem; color: #6c757d; }
+    .quick-days { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .quick-days .btn { min-width: auto; padding: 4px 12px; font-size: 0.85rem; }
+    #reportWarning {
+      display: none;
+      background: #fff3cd;
+      border: 1px solid #e0b800;
+      color: #7a5c00;
+      border-radius: 6px;
+      padding: 12px 15px;
+      margin-bottom: 12px;
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <div class="header">
+      <h2>User Settings Panel</h2>
+      <p class="text-muted">Sakra Hospital - Nurse Calling System</p>
+    </div>
+
+    <!-- Date & Time -->
+    <div class="form-section">
+      <h5>Date &amp; Time Settings</h5>
+      <div class="mb-3">
+        <label for="datetime" class="form-label">Set System Date &amp; Time</label>
+        <input type="datetime-local" id="datetime" class="form-control">
+      </div>
+      <button id="updateTime" class="btn btn-primary">Update Time</button>
+    </div>
+
+    <!-- Delay Time -->
+    <div class="form-section">
+      <h5>Delay Time</h5>
+      <div class="input-group mb-3">
+        <input type="number" id="delayTime" class="form-control" placeholder="Enter delay in Minutes" min="0">
+        <button id="updateDelay" class="btn btn-success">Save</button>
+      </div>
+    </div>
+
+    <!-- Reset Counters -->
+    <div class="form-section">
+      <h5>Reset Counters</h5>
+      <button id="resetTAT" class="btn btn-danger me-2">Reset TAT</button>
+      <button id="resetCalls" class="btn btn-danger">Reset Total Calls</button>
+    </div>
+
+    <!-- Call Report -------------------------------------------------------
+         This section was missing from the original page. The JavaScript
+         already referenced #startDate, #endDate and #readReport, so the
+         report could never run. The controls now exist and are limited to
+         the last 3 months, matching what the system keeps.
+    -->
+    <div class="form-section">
+      <h5>Call Report</h5>
+      <p class="retention-note" id="retentionNote">
+        The system only keeps today's call data — it is cleared at midnight.
+      </p>
+
+      <div class="quick-days">
+        <button class="btn btn-outline-primary" data-quick="0">Today</button>
+      </div>
+
+      <div class="row g-2 mb-3">
+        <div class="col-sm-5">
+          <label for="startDate" class="form-label">From</label>
+          <input type="date" id="startDate" class="form-control">
+        </div>
+        <div class="col-sm-5">
+          <label for="endDate" class="form-label">To</label>
+          <input type="date" id="endDate" class="form-control">
+        </div>
+        <div class="col-sm-2 d-flex align-items-end">
+          <button id="readReport" class="btn btn-primary w-100">View</button>
+        </div>
+      </div>
+
+      <div id="reportWarning"></div>
+      <div id="reportOutput"><em class="text-muted">No report loaded yet.</em></div>
+      <button id="downloadReportCsv" class="btn btn-outline-secondary mt-3">Download CSV</button>
+    </div>
+
+    <form action="/reboot">
+      <input type="submit" class="btn btn-danger" value="Reboot">
+    </form>
+
+    <div class="text-center mt-4">
+      <small class="text-muted">© 2025 Digitech Systems - All rights reserved.</small>
+    </div>
+  </div>
+
+  <script>
+    const apiBase = window.location.origin;
+
+    // The available range comes from the server (GET /report/window).
+    // It's a rolling window: every day the oldest day drops off and today
+    // is added, so it always covers the last ~periodDays days.
+
+    const INITIATING_TYPES = ['call', 'extra1', 'extra2', 'extra3', 'extra4'];
+    const CALL_EVENT_TYPES = INITIATING_TYPES.concat(['reset', 'emergency']);
+    const TYPE_LABELS = {
+      call: 'Nurse', extra1: 'Toilet', extra2: 'Housekeeping',
+      extra3: 'Pantry', extra4: 'Extra 4'
+    };
+
+    function ymd(d) {
+      const p = n => String(n).padStart(2, '0');
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    }
+    function daysAgo(n) {
+      const d = new Date();
+      d.setDate(d.getDate() - n);
+      return d;
+    }
+    function escapeHtml(s) {
+      return String(s === undefined || s === null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function fmtDate(t) {
+      const d = new Date(t);
+      const p = n => String(n).padStart(2, '0');
+      return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear();
+    }
+    function fmtTime(t) {
+      const d = new Date(t);
+      let h = d.getHours(); const ap = h >= 12 ? 'PM' : 'AM';
+      h = h % 12 || 12;
+      return String(h).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ' ' + ap;
+    }
+    function fmtWait(startT, endT) {
+      const secs = Math.round((new Date(endT) - new Date(startT)) / 1000);
+      const m = Math.floor(secs / 60), s = secs % 60;
+      return m === 0 ? s + ' sec' : m + ' min' + (s ? ' ' + s + ' sec' : '');
+    }
+
+    let oldestDate = ymd(new Date());   // replaced by the server's answer
+    let newestDate = ymd(new Date());
+
+    // Default to TODAY only, not the whole 3 months. A 90-day request can be
+    // a lot of data, and the server will refuse anything oversized anyway -
+    // better to start small and let the user widen it.
+    function applyWindow(w) {
+      oldestDate = w.start;
+      newestDate = w.end;
+      $('#startDate').attr({ min: oldestDate, max: newestDate }).val(newestDate);
+      $('#endDate').attr({ min: oldestDate, max: newestDate }).val(newestDate);
+      let note;
+      if (oldestDate === newestDate) {
+        note = 'Only today (' + fmtDate(newestDate) + ') is available — data is cleared at midnight.';
+      } else {
+        note = 'Data available from ' + fmtDate(oldestDate) + ' to ' + fmtDate(newestDate) + '.';
+        if (w.periodDays) {
+          note += ' Rolling ' + w.periodDays +
+                  '-day window - moves forward by one day each day.';
+        }
+      }
+      $('#retentionNote').text(note);
+    }
+
+    $.getJSON('/report/window')
+      .done(applyWindow)
+      .fail(function () {
+        applyWindow({ start: ymd(new Date()), end: ymd(new Date()) });
+      });
+
+    // min/max only restricts the picker arrows - a typed date still needs
+    // snapping back.
+    function clampInputs(changed) {
+      $('#startDate, #endDate').each(function () {
+        if (this.value && this.value < oldestDate) this.value = oldestDate;
+        if (this.value && this.value > newestDate) this.value = newestDate;
+      });
+      if ($('#startDate').val() > $('#endDate').val()) {
+        if (changed === 'startDate') $('#endDate').val($('#startDate').val());
+        else $('#startDate').val($('#endDate').val());
+      }
+    }
+    $('#startDate, #endDate').on('change', function () { clampInputs(this.id); });
+
+    $('.quick-days .btn').on('click', function () {
+      const n = parseInt($(this).data('quick'), 10);
+      if (n === 0)      { $('#startDate').val(newestDate); $('#endDate').val(newestDate); }
+      else if (n === 1) { const y = ymd(daysAgo(1)); $('#startDate').val(y); $('#endDate').val(y); }
+      else              { $('#startDate').val(ymd(daysAgo(n - 1))); $('#endDate').val(newestDate); }
+      clampInputs();
+      $('#readReport').click();
+    });
+
+    function sendUserSettings(data) {
+      $.ajax({
+        url: apiBase + '/usersettings',
+        type: 'PUT',
+        data: JSON.stringify(data),
+        contentType: 'application/json',
+        success: (res) => {
+          alert('✔️ ' + (res.message || 'Settings updated successfully'));
+        },
+        error: (xhr) => {
+          alert('❌ ' + (xhr.responseText || 'Error updating settings'));
+        }
+      });
+    }
+
+    $('#updateTime').click(() => {
+      const dateTime = $('#datetime').val();
+      if (!dateTime) return alert('Please select date and time');
+      sendUserSettings({ dateTime });
+    });
+
+    $('#updateDelay').click(() => {
+      const delay = parseInt($('#delayTime').val());
+      if (isNaN(delay)) return alert('Enter valid delay time');
+      sendUserSettings({ delayTime: delay });
+    });
+
+    $('#resetTAT').click(() => sendUserSettings({ resetTAT: true }));
+    $('#resetCalls').click(() => sendUserSettings({ resetTotalCalls: true }));
+
+    // Turn raw log lines into one row per call.
+    function buildSessions(logs) {
+      const byDevice = {};
+      logs.forEach(log => {
+        if (typeof log.msg !== 'string' || !log.msg.startsWith('{')) return;
+        let ev;
+        try { ev = JSON.parse(log.msg); } catch (e) { return; }
+        if (!ev || !CALL_EVENT_TYPES.includes(ev.type) || ev.device === undefined) return;
+        (byDevice[ev.device] = byDevice[ev.device] || [])
+          .push({ type: ev.type, time: log.time, bed: ev.bed });
+      });
+
+      const sessions = [];
+      Object.values(byDevice).forEach(events => {
+        events.sort((a, b) => new Date(a.time) - new Date(b.time));
+        let cur = null;
+        events.forEach(ev => {
+          if (INITIATING_TYPES.includes(ev.type)) {
+            if (cur) sessions.push(cur);
+            cur = { bed: ev.bed, type: ev.type, start: ev.time, reset: null };
+          } else if (cur && ev.type === 'reset') {
+            cur.reset = ev.time;
+            sessions.push(cur);
+            cur = null;
+          }
+        });
+        if (cur) sessions.push(cur);
+      });
+      sessions.sort((a, b) => new Date(b.start) - new Date(a.start));
+      return sessions;
+    }
+
+    let lastSessions = [];
+
+    function renderReport(logs) {
+      const sessions = buildSessions(logs);
+      lastSessions = sessions;
+      const out = $('#reportOutput').empty();
+
+      if (!sessions.length) {
+        out.html('<em class="text-muted">No calls found in the selected range.</em>');
+        return;
+      }
+
+      let html = '<table class="table table-sm table-striped mb-0"><thead><tr>' +
+                 '<th>Bed</th><th>Type</th><th>Date</th><th>Called</th>' +
+                 '<th>Reset</th><th>Waited</th></tr></thead><tbody>';
+      sessions.forEach(s => {
+        const cls = s.reset ? '' : ' class="table-warning fw-bold"';
+        html += '<tr' + cls + '>' +
+          '<td>' + escapeHtml(s.bed) + '</td>' +
+          '<td>' + escapeHtml(TYPE_LABELS[s.type] || s.type) + '</td>' +
+          '<td>' + fmtDate(s.start) + '</td>' +
+          '<td>' + fmtTime(s.start) + '</td>' +
+          '<td>' + (s.reset ? fmtTime(s.reset) : '-') + '</td>' +
+          '<td>' + (s.reset ? fmtWait(s.start, s.reset) : 'NOT RESET') + '</td>' +
+          '</tr>';
+      });
+      html += '</tbody></table>';
+      out.html(html);
+      $('#reportOutput').prepend(
+        '<div class="text-muted mb-2">' + sessions.length + ' call(s) found.</div>');
+    }
+
+    $('#readReport').click(() => {
+      const startDate = $('#startDate').val();
+      const endDate = $('#endDate').val();
+      if (!startDate || !endDate) return alert('Please select date range');
+
+      $('#reportWarning').hide().text('');
+      const btn = $('#readReport').prop('disabled', true).text('...');
+      $.ajax({
+        url: apiBase + '/usersettings',
+        type: 'PUT',
+        contentType: 'application/json',
+        data: JSON.stringify({ readReport: { startDate, endDate } }),
+        success: (res) => renderReport(res.report || []),
+        error: (xhr) => {
+          // 413 = the server refused because the range holds too much data,
+          // rather than running the Pi out of memory.
+          if (xhr.status === 413 && xhr.responseJSON && xhr.responseJSON.error) {
+            $('#reportWarning').text(xhr.responseJSON.error).show();
+            $('#reportOutput').html('<em class="text-muted">Nothing loaded.</em>');
+            lastSessions = [];
+          } else {
+            alert('❌ Error fetching report');
+          }
+        }
+      }).always(() => btn.prop('disabled', false).text('View'));
+    });
+
+    function csvCell(v) {
+      const s = String(v === undefined || v === null ? '' : v);
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }
+
+    $('#downloadReportCsv').click(() => {
+      if (!lastSessions.length) return alert('View a report first.');
+      let csv = 'Bed,Type,Date,Called,Reset,Waited\n';
+      lastSessions.forEach(s => {
+        csv += [
+          s.bed, TYPE_LABELS[s.type] || s.type, fmtDate(s.start), fmtTime(s.start),
+          s.reset ? fmtTime(s.reset) : '', s.reset ? fmtWait(s.start, s.reset) : 'NOT RESET'
+        ].map(csvCell).join(',') + '\n';
+      });
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(blob);
+      link.setAttribute('href', url);
+      link.setAttribute('download',
+        'call_report_' + $('#startDate').val() + '_to_' + $('#endDate').val() + '.csv');
+      link.style.visibility = 'hidden';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    });
+  </script>
+
+</body>
+</html>

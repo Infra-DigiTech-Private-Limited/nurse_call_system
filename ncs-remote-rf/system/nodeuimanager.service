@@ -1,0 +1,19 @@
+[Unit]
+Description=Node.js UI Manager Service with Redis and RabbitMQ Dependencies
+After=network.target redis.service
+Requires=redis.service 
+
+[Service]
+ExecStart=/home/digitech/.nvm/versions/node/v22.12.0/bin/node /home/digitech/nodeUiManager/index.js
+WorkingDirectory=/home/digitech/nodeUiManager
+Restart=always
+User=digitech
+Group=digitech
+Environment=PATH=/home/digitech/.nvm/versions/node/v22.12.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=NODE_ENV=production
+StandardOutput=syslog
+StandardError=syslog
+SyslogIdentifier=nodeuimanager
+
+[Install]
+WantedBy=multi-user.target

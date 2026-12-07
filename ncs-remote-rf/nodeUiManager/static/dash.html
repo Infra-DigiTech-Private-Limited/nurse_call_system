@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>Nurse Dashboard</title>
+    <link href="css/bootstrap.css" rel="stylesheet">
+    <link href="css/jquery-ui.css" rel="stylesheet">
+    <style>
+      :root{
+        --bg: #f7f9fc;
+        --card: #ffffff;
+        --muted: #6b7280;
+        --accent: #0d6efd;
+        --danger: #ff5a5a;
+        --emer: #007bff;
+        --success: #22c55e;
+        --glass: rgba(255,255,255,0.6);
+        --card-radius: 14px;
+        --shadow: 0 8px 18px rgba(15,23,42,0.06);
+        --grid-gap: 16px;
+      }
+
+      html,body{
+        height:100%;
+        margin:0;
+        font-family: "Inter", "Segoe UI", Roboto, Arial, sans-serif;
+        background: linear-gradient(180deg, #f8fbff 0%, var(--bg) 50%);
+        color:#111827;
+      }
+
+      /* Topbar */
+      .topbar{
+        display:flex;
+        align-items:center;
+        gap:16px;
+        padding:18px 22px;
+        background:var(--card);
+        border-bottom:1px solid rgba(16,24,40,0.04);
+        box-shadow: var(--shadow);
+        position:sticky;
+        top:0;
+        z-index:50;
+        border-radius:0 0 12px 12px;
+      }
+      .brand{
+        display:flex;
+        align-items:center;
+        gap:12px;
+      }
+      .brand img{ height:40px; width:40px; object-fit:contain; border-radius:8px; }
+      .brand h1{ font-size:18px; margin:0; font-weight:600; letter-spacing:0.2px; }
+      .top-actions{ margin-left:auto; display:flex; gap:12px; align-items:center; }
+
+      .stat-pill{
+        background:linear-gradient(90deg, rgba(13,110,253,0.08), rgba(13,110,253,0.02));
+        padding:8px 12px;
+        border-radius:999px;
+        font-weight:600;
+        color:var(--accent);
+        font-size:13px;
+        display:flex;
+        gap:10px;
+        align-items:center;
+      }
+
+      /* container */
+      .container-main{
+        max-width:1200px;
+        margin:22px auto;
+        padding:0 18px 80px;
+      }
+
+      .controls{
+        display:flex;
+        gap:12px;
+        align-items:center;
+        margin:18px 0;
+      }
+
+      .btn-custom{
+        border-radius:10px;
+        padding:10px 14px;
+        border:none;
+        cursor:pointer;
+        box-shadow:none;
+        font-weight:600;
+      }
+      .btn-reset-all{
+        background: #fff;
+        border:1px solid rgba(15,23,42,0.06);
+        color:var(--danger);
+      }
+      .btn-refresh{
+        background:var(--accent);
+        color:white;
+      }
+
+      /* grid */
+      .beds-grid{
+        display:grid;
+        grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+        gap: var(--grid-gap);
+      }
+
+      .bed-card{
+        background: var(--card);
+        border-radius: var(--card-radius);
+        padding:14px;
+        box-shadow: var(--shadow);
+        display:flex;
+        flex-direction:column;
+        gap:12px;
+        transition: transform .14s ease, box-shadow .14s ease, background .2s ease, border-color .2s ease;
+        min-height:120px;
+        border:1px solid transparent;
+      }
+      .bed-card:hover{ transform: translateY(-6px); box-shadow: 0 18px 40px rgba(12,18,36,0.06); }
+
+      /* whole-card highlight by status */
+      .bed-card.card-nurse  { background: rgba(255,90,90,0.12);  border-color: rgba(255,90,90,0.45); }
+      .bed-card.card-toilet { background: rgba(255,170,0,0.12);  border-color: rgba(255,170,0,0.45); }
+      .bed-card.card-other  { background: rgba(99,102,241,0.10); border-color: rgba(99,102,241,0.40); }
+      .bed-card.card-emer   { background: rgba(0,123,255,0.14);  border-color: rgba(0,123,255,0.55); animation: cardPulse 1.1s ease-in-out infinite; }
+
+      /* keep the emergency pulse visible even on hover */
+      .bed-card.card-emer:hover{ animation: cardPulse 1.1s ease-in-out infinite; }
+
+      @keyframes cardPulse {
+        0%,100% { box-shadow: 0 0 0 0 rgba(0,123,255,0.45); }
+        50%     { box-shadow: 0 0 0 8px rgba(0,123,255,0); }
+      }
+
+      .bed-head{
+        display:flex;
+        align-items:center;
+        justify-content:space-between;
+        gap:8px;
+      }
+      .bed-title{
+        font-weight:700;
+        font-size:15px;
+      }
+      .bed-room{
+        font-size:13px;
+        color:var(--muted);
+      }
+
+      .status-badge{
+        padding:6px 10px;
+        border-radius:999px;
+        font-weight:700;
+        font-size:12px;
+        display:inline-flex;
+        align-items:center;
+        gap:8px;
+      }
+
+      .status-idle{ background: rgba(6,95,70,0.04); color: #0f5132; }
+      .status-nurse{ background: rgba(255,90,90,0.12); color: var(--danger); }
+      .status-toilet{ background: rgba(255,170,0,0.12); color: #b45309; }
+      .status-emer{ background: rgba(0,123,255,0.12); color: var(--emer); }
+      .status-other{ background: rgba(99,102,241,0.08); color: #4f46e5; }
+
+      .bed-body{
+        display:flex;
+        gap:12px;
+        align-items:center;
+        justify-content:space-between;
+      }
+
+      .bed-meta{
+        display:flex;
+        flex-direction:column;
+        gap:6px;
+      }
+      .meta-small{ font-size:12px; color:var(--muted); }
+
+      .bed-actions{
+        display:flex;
+        gap:8px;
+        align-items:center;
+      }
+      .btn-mini{
+        padding:8px 10px;
+        border-radius:10px;
+        border:none;
+        cursor:pointer;
+        font-weight:600;
+        font-size:13px;
+      }
+      .btn-mini.reset{ background:#ff0000; border:1px solid rgba(16,24,40,0.06); color:#fff; }
+      .btn-mini.details{ background:transparent; border:1px dashed rgba(16,24,40,0.06); color:var(--muted); }
+
+      /* footer help */
+      .help{
+        margin-top:18px;
+        color:var(--muted);
+        font-size:13px;
+      }
+
+      /* small responsive */
+      @media (max-width:600px){
+        .topbar{ padding:12px; gap:10px; }
+        .brand h1{ font-size:15px; }
+      }
+    </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <img src="static/img/aster.png" alt="logo" onerror="this.style.display='none'">
+      <div>
+        <h1 id="title">Nurse Calling System</h1>
+        <div class="bed-room" id="subtitle">Floor • Section</div>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <div class="stat-pill" title="Average TAT & Calls">
+        <span id="tat">TAT: —</span> • <span id="calls">Calls: —</span>
+      </div>
+      <button class="btn-custom btn-refresh" id="muteButton" title="Mute audio">Mute</button>
+      <button class="btn-custom btn-refresh" id="refreshBtn">Refresh</button>
+      <button class="btn-custom btn-reset-all" id="resetAllBtn" title="Reset all active beds">Reset All</button>
+    </div>
+  </div>
+
+  <div class="container-main">
+    <div class="controls">
+      <input id="search" placeholder="Search bed number" class="form-control" style="max-width:320px">
+      <div style="flex:1"></div>
+      <div class="help">Click a bed's <strong>Reset</strong> to set status → 0. Dashboard updates in real-time via socket.io.</div>
+    </div>
+
+    <div class="beds-grid" id="bedsGrid">
+      <!-- cards injected here -->
+    </div>
+  </div>
+
+  <script src="js/jquery.js"></script>
+  <script src="js/jquery-ui.js"></script>
+  <script src="js/bootstrap.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+
+  <script>
+    $(function(){
+      const API = '';
+      const $bedsGrid = $('#bedsGrid');
+      let allBeds = [];
+      let options = {};
+
+      const statusMap = {
+        0: { label: 'Idle',          cls:'status-idle',   card:'' },
+        1: { label: 'Nurse Call',    cls:'status-nurse',  card:'card-nurse' },
+        2: { label: 'Extra1/Toilet', cls:'status-toilet', card:'card-toilet' },
+        3: { label: 'Extra2',        cls:'status-other',  card:'card-other' },
+        4: { label: 'Extra3',        cls:'status-other',  card:'card-other' },
+        5: { label: 'EMERGENCY',     cls:'status-emer',   card:'card-emer' },
+        6: { label: 'Extra4',        cls:'status-other',  card:'card-other' },
+      };
+
+      // Render a single bed card
+      function renderBed(bed){
+        const st = statusMap[bed.status] || statusMap[0];
+        const badge = `<div class="status-badge ${st.cls}">${st.label}</div>`;
+        const alt = bed.alternate ? '<small class="meta-small">Alternate</small>' : '';
+        const tatText = (bed.TAT !== undefined) ? `TAT: ${Math.round(bed.TAT)}s` : '';
+        const callCount = (bed.callCount !== undefined) ? `Calls: ${bed.callCount}` : '';
+        const html = `
+          <div class="bed-card ${st.card}" data-device="${bed.device}" data-room="${bed.room || ''}">
+            <div class="bed-head">
+              <div>
+                <div class="bed-title">${options.unitName || 'Bed'} ${bed.device}</div>
+                <div class="bed-room">${bed.room || ''} ${alt}</div>
+              </div>
+              <div>${badge}</div>
+            </div>
+
+            <div class="bed-body">
+              <div class="bed-meta">
+                <div class="meta-small">${tatText} ${tatText && callCount ? ' • ' : ''} ${callCount}</div>
+                <div class="meta-small">Section: ${bed.section || (options.sectionName || '-')}</div>
+              </div>
+              <div class="bed-actions">
+                <button class="btn-mini reset" data-device="${bed.device}">Reset</button>
+                <button class="btn-mini details" data-device="${bed.device}">Details</button>
+              </div>
+            </div>
+          </div>`;
+        return html;
+      }
+
+      $('#muteButton').on('click', function() {
+        $.ajax({
+          url: '/mute',
+          type: 'PUT',
+          contentType: 'application/json',
+          data: JSON.stringify({}), // empty JSON body
+          success: function(response) {
+            console.log('Mute request successful:', response);
+          },
+          error: function(xhr, status, error) {
+            console.error('Mute request failed:', status, error);
+          }
+        });
+      });
+
+      // Render the grid
+      function renderGrid(beds){
+        $bedsGrid.empty();
+        if(!beds || !beds.length){
+          $bedsGrid.html('<div style="padding:30px; color:var(--muted)">No beds defined yet</div>');
+          return;
+        }
+        // Sort so that active beds come first
+        beds.sort((a, b) => {
+          return (b.status - a.status);
+        });
+        beds.forEach(b=>{
+          $bedsGrid.append(renderBed(b));
+        });
+      }
+
+      // Fetch options and beds
+      function fetchOptions(){
+        return $.get(API + '/options').done((o)=>{
+          options = o || {};
+          $('#title').text(`${options.title} Nurse Station Dashboard`);
+          $('#subtitle').text((options.unitText || 'Unit') + ' • ' + (options.sectionText || 'Section'));
+        }).fail(()=>{ /* ignore */ });
+      }
+
+      function fetchBeds(){
+        return $.get(API + '/beds').done((beds)=>{
+          allBeds = beds || [];
+          renderGrid(allBeds);
+        }).fail(()=>{ /* ignore */ });
+      }
+
+      // Reset single device
+      function resetDevice(device, $btn){
+        $btn.prop('disabled', true).text('Resetting...');
+        $.ajax({
+          url: API + '/reset/' + device,
+          type: 'PUT',
+          success: function(){
+            $btn.prop('disabled', false).text('Reset');
+          },
+          error: function(){
+            $btn.prop('disabled', false).text('Reset');
+            alert('Reset failed for ' + device);
+          }
+        });
+      }
+
+      // Reset all active devices (iterate through allBeds)
+      function resetAll(){
+        const active = allBeds.filter(b => b.status && b.status !== 0);
+        if(!active.length){
+          alert('No active calls to reset.');
+          return;
+        }
+        if(!confirm(`Reset ${active.length} device(s)? This will send a reset to each.`)) return;
+        $('#resetAllBtn').prop('disabled', true).text('Resetting all...');
+        let count = 0;
+        active.forEach(b=>{
+          $.ajax({
+            url: API + '/reset/' + b.device,
+            type: 'PUT'
+          }).always(()=>{
+            count++;
+            if(count === active.length){
+              $('#resetAllBtn').prop('disabled', false).text('Reset All');
+            }
+          });
+        });
+      }
+
+      // Wire global events
+      $('#resetAllBtn').on('click', resetAll);
+      $('#refreshBtn').on('click', function(){ fetchOptions().then(fetchBeds); });
+
+      // Search filter
+      $('#search').on('input', function(){
+        const q = $(this).val().trim().toLowerCase();
+        if(!q) return renderGrid(allBeds);
+        const filtered = allBeds.filter(b => (b.device && b.device.toLowerCase().includes(q)) || (b.room && b.room.toLowerCase().includes(q)));
+        renderGrid(filtered);
+      });
+
+      // Delegate actions from grid (reset, details)
+      $bedsGrid.on('click', '.btn-mini.reset', function(){
+        const device = $(this).attr('data-device');
+        resetDevice(device, $(this));
+      });
+
+      $bedsGrid.on('click', '.btn-mini.details', function(){
+        const device = $(this).attr('data-device');
+        const bed = allBeds.find(x => x.device === device) || {};
+        alert(`Device: ${device}\nRoom: ${bed.room || '-'}\nStatus: ${statusMap[bed.status]?.label || 'Idle'}\nSection: ${bed.section || '-'}`);
+      });
+
+      // Socket.io real-time
+      const socket = io();
+
+      socket.on('connect', function(){
+        console.log('socket connected');
+      });
+
+      // When server pushes a complete beds update
+      socket.on('bedsUpdate', function(beds){
+        allBeds = beds;
+        renderGrid(allBeds);
+      });
+
+      // deviceUpdate might push a status for a single device (or bed)
+      socket.on('deviceUpdate', function(msg){
+        // If msg is a single device update
+        try {
+          if(msg && msg.device){
+            // find and update in allBeds
+            const idx = allBeds.findIndex(b=>b.device === msg.device);
+            if(idx > -1){
+              allBeds[idx] = { ...allBeds[idx], ...msg };
+            } else {
+              // a bed not on the board yet; add it
+              allBeds.push({
+                device: msg.device,
+                room: msg.bed || msg.room || '',
+                section: msg.section || '',
+                status: msg.status || 0,
+                TAT: msg.TAT,
+                callCount: msg.callCount
+              });
+            }
+          } else if(Array.isArray(msg)){
+            // if server sends array, replace
+            allBeds = msg;
+          } else if(msg && msg.bed && msg.device === undefined && msg.status !== undefined){
+            // the update may carry a bed that is not listed yet; add it anyway
+            // attempt to match by room
+            const idxRoom = allBeds.findIndex(b => b.room === msg.bed);
+            if(idxRoom > -1){
+              allBeds[idxRoom] = {...allBeds[idxRoom], ...msg};
+            } else {
+              // push
+              allBeds.push({
+                device: msg.device || ('X' + Math.random().toString(36).slice(2,8)),
+                room: msg.bed,
+                section: msg.section || '',
+                status: msg.status,
+                TAT: msg.TAT,
+                callCount: msg.callCount
+              });
+            }
+          }
+        } catch(e){
+          console.warn('deviceUpdate parse error', e);
+        }
+
+        // Update global TAT & calls pill if sent
+        if(msg && msg.TAT !== undefined){
+          $('#tat').text('TAT: ' + Math.round(msg.TAT) + 's');
+        }
+        if(msg && msg.callCount !== undefined){
+          $('#calls').text('Calls: ' + msg.callCount);
+        }
+        renderGrid(allBeds);
+      });
+
+      // optionsUpdate update title etc
+      socket.on('optionsUpdate', function(o){
+        options = o || options;
+        $('#title').text(options.title || 'Nurse Calling System');
+        $('#subtitle').text((options.unitText || 'Unit') + ' • ' + (options.sectionText || 'Section'));
+      });
+
+      // initial load
+      (async function init(){
+        await fetchOptions();
+        await fetchBeds();
+      })();
+
+    });
+  </script>
+</body>
+</html>

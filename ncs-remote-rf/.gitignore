@@ -1,0 +1,15 @@
+# passwords - never commit
+.env
+*.pem
+*.key
+
+# rebuilt by npm install
+node_modules/
+
+# call history (patient data) and temp files
+logs/
+*.log
+uploads/
+*.swp
+*.bak
+*.backup
