@@ -122,4 +122,4 @@ private:
   static inline void call_(void (*fn)()) { if (fn) fn(); }
 };
 
-#endif
+#endif
