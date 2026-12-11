@@ -3,7 +3,7 @@
 // ---------------- Debug (module-local) ----------------
 // Turn scheduler debug on/off here (or override via build flags before compile).
 #ifndef SCHED_DEBUG
-#define SCHED_DEBUG 1
+#define SCHED_DEBUG 0
 #endif
 
 #define DEBUG_ENABLED SCHED_DEBUG

@@ -3,7 +3,7 @@
 // ---------------- Debug (module-local) ----------------
 // Turn scheduler debug on/off here (or override via build flags before compile).
 #ifndef NURSE_DEBUG
-#define NURSE_DEBUG 1
+#define NURSE_DEBUG 0
 #endif
 
 #define DEBUG_ENABLED NURSE_DEBUG
@@ -110,4 +110,16 @@ bool Nurse::onStateChange_(State previous, State current) {
   }
 
   return true;
+}
+void Nurse::syncStates() {
+  uint32_t now = millis();
+  Button* fixed[3] = { &nurseBtn_, &resetBtn_, &emerBtn_ };
+  for (uint8_t i = 0; i < 3; i++) {
+    bool r = digitalRead(fixed[i]->pin);
+    fixed[i]->lastStableState = r; fixed[i]->lastReadState = r; fixed[i]->lastDebounceTime = now;
+  }
+  for (uint8_t i = 0; i < extraCount_; i++) {
+    bool r = digitalRead(extraBtns_[i].pin);
+    extraBtns_[i].lastStableState = r; extraBtns_[i].lastReadState = r; extraBtns_[i].lastDebounceTime = now;
+  }
 }

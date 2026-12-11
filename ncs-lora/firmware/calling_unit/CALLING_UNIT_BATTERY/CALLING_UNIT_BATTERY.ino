@@ -1,4 +1,11 @@
 // ======================= CALLING_UNIT_BATTERY.ino =======================
+// BATTERY PROGRAM VERSION 4 (2026-12-11) - battery-circuit board (soft power switch)
+//   - Any single press: the red (sticker) LED blinks 2 s AT ONCE. It does NOT wait for the ACK.
+//   - Every button sends (nurse, emergency, code blue, pantry, reset, extra1). No state rules.
+//   - The radio still retries until the gateway ACKs (up to 4 tries, ~8 s); the LED ignores it.
+//   - Pin 5 (PD3) HIGH at power-up keeps the board on; when the blink is over and the radio is
+//     done, pin 5 goes LOW and the board switches itself off (zero current until the next press).
+//   - The button that powered the board is read straight away in setup(), so short presses work.
 // Your original calling unit (buttons, LEDs, battery, state machine unchanged).
 // Only the radio layer was replaced: wireless.h / wireless.ino / packet.h / nursenet.h
 // (same API; adds random backoff, listen-before-talk and automatic retries until the gateway ACKs,
@@ -10,7 +17,7 @@
 
 // defenitions
 #ifndef MAIN_DEBUG
-#define MAIN_DEBUG 1
+#define MAIN_DEBUG 0
 #endif
 
 #define BATTERY 1
@@ -43,15 +50,6 @@
 static Nurse nurse;
 static LoraP2p radio;
 
-static volatile bool waitAckNurse = false;
-static volatile bool waitAckReset = false;
-static volatile bool waitAckEmer  = false;
-
-static volatile uint32_t lastPidNurse = 0;
-static volatile uint32_t lastPidReset = 0;
-static volatile uint32_t lastPidEmer  = 0;
-
-uint8_t nState;
 
 // Works for BOTH gateway (NODE_ID==0x01) and normal nodes.
 // Assumes:
@@ -80,24 +78,8 @@ long readVCC() {
 }
 
 static void handleAckFail(uint32_t packetId, uint8_t to) {
-
-  if (to != GATEWAY_ID) return;
-
-  if (waitAckNurse && packetId == lastPidNurse) {
-    waitAckNurse = false;
-    DEBUG_PRINTLN("FAIL matched: NURSE");
-  } else if (waitAckReset && packetId == lastPidReset) {
-    waitAckReset = false;
-    DEBUG_PRINTLN("FAIL matched: RESET");
-  } else if (waitAckEmer && packetId == lastPidEmer) {
-    waitAckEmer = false;
-    DEBUG_PRINTLN("FAIL matched: EMERGENCY");
-  } else {
-    DEBUG_PRINTLN("FAIL did not match any pending event");
-  }
-
-  // Called only after ALL retries failed (about 8 s, up to 4 sends of the same packet).
-  // Optional: you might want to show error UI / buzzer pattern here
+  // All retries used up (gateway off / out of range). The LED is not affected in this program.
+  DEBUG_PRINTLN("no ACK from gateway");
 }
 
 static void handlePacket(const Packet& pkt) {
@@ -237,172 +219,106 @@ static void handlePacket(const Packet& pkt) {
 }
 
 static void handleAck(uint32_t packetId, uint8_t from) {
+  // Gateway confirmed the call. The LED is not affected in this program.
   DEBUG_PRINTLN("ACK received");
-
-  if (from != GATEWAY_ID) return;
-
-  if (waitAckNurse && packetId == lastPidNurse) {
-    waitAckNurse = false;
-    DEBUG_PRINTLN("ACK matched: NURSE");
-  } else if (waitAckReset && packetId == lastPidReset) {
-    waitAckReset = false;
-    DEBUG_PRINTLN("ACK matched: RESET");
-  } else if (waitAckEmer && packetId == lastPidEmer) {
-    waitAckEmer = false;
-    DEBUG_PRINTLN("ACK matched: EMERGENCY");
-  } else {
-    DEBUG_PRINTLN("ACK did not match any pending event");
-  }
 }
 
-static void sendEventToGateway(uint8_t code,
-                               volatile bool &waitFlag,
-                               volatile uint32_t &lastPid,
-                               const char* tag) {
-  if ((uint8_t)NODE_ID == (uint8_t)GATEWAY_ID) {
-    DEBUG_PRINTLN("I am gateway; TODO: handle locally");
-    return;
-  }
+// ---- press blink + soft power switch ----
+#define POWER_HOLD          3        // ATmega328P pin 5 (PD3): HIGH = stay on, LOW = switch off
+#define PRESS_BLINK_MS      2000     // red LED blink time after a press
+#define PRESS_BLINK_PERIOD  250      // toggles every 250 ms (4 blinks in 2 s)
+#define MAX_ON_MS           15000UL  // safety: switch off 15 s after the last press at the latest
 
-  if (waitFlag) {
-    DEBUG_PRINTLN(": already waiting for ACK, ignoring press");
-    return;
-  }
-  #ifndef BATTERY
-  uint8_t payload[1] = { code };
-  #else
+SchedHandle h = 0;                   // repeating blink task
+SchedHandle hStop = 0;               // one-shot task that ends the blink
+static uint8_t  blinkPhase = 0;
+static bool     blinking = false;
+static uint32_t lastPressMs = 0;
+
+void flashLed(void* ctx) {
+  blinkPhase ^= 1;
+  digitalWrite(STICKER_LED, blinkPhase ? HIGH : LOW);
+}
+
+static void stopBlink() {
+  if (h)     { removeEvery(h);     h = 0; }
+  if (hStop) { removeAfter(hStop); hStop = 0; }
+  digitalWrite(STICKER_LED, LOW);
+  blinking = false;
+}
+
+static void endBlink(void* ctx) {
+  hStop = 0;                         // this one-shot has already fired
+  stopBlink();
+}
+
+static void startPressBlink() {
+  stopBlink();                       // a new press restarts the 2 s blink
+  blinking = true;
+  blinkPhase = 1;
+  digitalWrite(STICKER_LED, HIGH);
+  h     = addEvery(PRESS_BLINK_PERIOD, flashLed, nullptr);
+  hStop = addAfter(PRESS_BLINK_MS, endBlink, nullptr);
+}
+
+static void sendEventToGateway(uint8_t code) {
+  if ((uint8_t)NODE_ID == (uint8_t)GATEWAY_ID) return;
+
   long batt = readVCC();
-  DEBUG_PRINTLN(batt);
-  float percent;
-  if(batt>=4500){
-    percent = 100;
-  }
-  else{
-    DEBUG_PRINTLN((batt/1000.0));
-    DEBUG_PRINTLN((batt/1000.0)-3.2);
-    DEBUG_PRINTLN((4.5-3.2));
-    DEBUG_PRINTLN(((batt/1000.0)-3.2)/(4.5-3.2));
-    DEBUG_PRINTLN();
-    
-    // percent = (uint8_t)(((batt/1000.0)-3.2)/(4.5-3.2))*100;
-    percent = ((batt/1000.0)-3.2)/(4.5-3.2)*100;
-  }
-  if(percent<0){
-    percent=0;
-  }
-  DEBUG_PRINTLN((uint8_t)percent);
-  uint8_t payload[2] = { code,(uint8_t)percent };
-  #endif
-  bool ok = radio.transmitDirect(GATEWAY_ID, PKT_DATA, payload, sizeof(payload));
+  float percent = (batt >= 4500) ? 100 : ((batt / 1000.0) - 3.2) / (4.5 - 3.2) * 100;
+  if (percent < 0) percent = 0;
+  uint8_t payload[2] = { code, (uint8_t)percent };
 
-  if (!ok) {
-    DEBUG_PRINTLN(": transmit failed");
-    return;
+  // The radio retries this packet by itself until the gateway ACKs (up to 4 tries, ~8 s).
+  // A new press while one is still retrying replaces it (the old one is reported as failed).
+  if (!radio.transmitDirect(GATEWAY_ID, PKT_DATA, payload, sizeof(payload))) {
+    DEBUG_PRINTLN("first send failed, radio will retry");
   }
-
-  lastPid = radio.lastTxPacketId();
-  waitFlag = true;
-
 }
 
-void flashLed( void* ctx){
-  static uint8_t state = 0;
-  if(state){
-    digitalWrite(STICKER_LED,HIGH);
-  }
-  else{
-    digitalWrite(STICKER_LED,LOW);
-  }
-  state = (state+1)%2;
+// Every button: blink at once, then send. No waiting for the ACK, no state rules.
+static void onPress(uint8_t code) {
+  lastPressMs = millis();
+  startPressBlink();
+  sendEventToGateway(code);
 }
 
-SchedHandle h;
+void onNursePressed()     { DEBUG_PRINTLN("nurse");     onPress(CODE_NURSE);  }
+void onResetPressed()     { DEBUG_PRINTLN("reset");     onPress(CODE_RESET);  }
+void onEmergencyPressed() { DEBUG_PRINTLN("emergency"); onPress(CODE_EMER);   }
+void onExtra1Pressed()    { DEBUG_PRINTLN("extra1");    onPress(CODE_EXTRA1); }
+void onExtra2Pressed()    { DEBUG_PRINTLN("code blue"); onPress(CODE_EXTRA2); }
+void onExtra3Pressed()    { DEBUG_PRINTLN("pantry");    onPress(CODE_EXTRA3); }
 
-
-void onNursePressed() {
-  #ifndef BATTERY
-    if(nState!=0){
-      return;
-    }
-  #endif
-  nState = 1;
-  DEBUG_PRINTLN("nurse button is pressed");
-  sendEventToGateway(CODE_NURSE, waitAckNurse, lastPidNurse, "NURSE");
-  digitalWrite(STICKER_LED,HIGH);
+// Switch the board off once the blink is over and the radio has nothing left to send.
+static void powerOffWhenDone() {
+  const bool busy = blinking || radio.isAckPending();
+  if (busy && (uint32_t)(millis() - lastPressMs) < MAX_ON_MS) return;
+  stopBlink();
+  digitalWrite(POWER_HOLD, LOW);     // Q2 off -> Q1 off -> board off
+  // If power is still there (a button is still held, or the board is fed another way),
+  // the program keeps running and simply waits for the next press.
 }
 
-void onResetPressed() {
-  #ifndef BATTERY
-    if(nState==0){
-      return;
-    }
-  #endif
-  nState = 0;
-  DEBUG_PRINTLN("reset button is pressed");
-  sendEventToGateway(CODE_RESET, waitAckReset, lastPidReset, "RESET");
-  #ifndef BATTERY
-  digitalWrite(STICKER_LED,LOW);
-  if(h){
-    removeEvery(h);
-  }
-  #else
-  digitalWrite(STICKER_LED,HIGH);
-  #endif
-}
-
-void onEmergencyPressed() {
-  #ifndef BATTERY
-    if(nState!=1){
-      return;
-    }
-  #endif
-  nState = 2;
-  DEBUG_PRINTLN("emergency button is pressed");
-  sendEventToGateway(CODE_EMER, waitAckEmer, lastPidEmer, "EMER");
-  #ifndef BATTERY
-  h = addEvery(500,flashLed,nullptr);
-  #else
-  digitalWrite(STICKER_LED,HIGH);
-  #endif
-}
-
-void onExtra1Pressed() {
-  #ifndef BATTERY
-    if(nState!=0){
-      return;
-    }
-  #endif
-  nState = 1;
-  DEBUG_PRINTLN("nurse button is pressed");
-  sendEventToGateway(CODE_EXTRA1, waitAckNurse, lastPidNurse, "EXTRA1");
-  digitalWrite(STICKER_LED,HIGH);
-}
-
-void onExtra2Pressed() {
-  #ifndef BATTERY
-    if(nState!=0){
-      return;
-    }
-  #endif
-  nState = 1;
-  DEBUG_PRINTLN("nurse button is pressed");
-  sendEventToGateway(CODE_EXTRA2, waitAckNurse, lastPidNurse, "EXTRA2");
-  digitalWrite(STICKER_LED,HIGH);
-}
-
-void onExtra3Pressed() {
-  #ifndef BATTERY
-    if(nState!=0){
-      return;
-    }
-  #endif
-  nState = 1;
-  DEBUG_PRINTLN("nurse button is pressed");
-  sendEventToGateway(CODE_EXTRA3, waitAckNurse, lastPidNurse, "EXTRA3");
-  digitalWrite(STICKER_LED,HIGH);
+// Which button switched the board on? Read straight away, before the finger lifts.
+static ButtonHandler bootPress = nullptr;
+static void readBootButton() {
+  struct { uint8_t pin; ButtonHandler fn; } b[] = {
+    { BUTTON_NURSE, onNursePressed }, { BUTTON_EMER, onEmergencyPressed },
+    { BUTTON_E2, onExtra2Pressed },   { BUTTON_E3, onExtra3Pressed },
+    { BUTTON_RESET, onResetPressed }, { BUTTON_E1, onExtra1Pressed } };
+  for (uint8_t i = 0; i < sizeof(b) / sizeof(b[0]); i++) pinMode(b[i].pin, INPUT_PULLUP);
+  delayMicroseconds(100);
+  for (uint8_t i = 0; i < sizeof(b) / sizeof(b[0]); i++)
+    if (digitalRead(b[i].pin) == LOW) { bootPress = b[i].fn; return; }
 }
 
 void setup() {
+  // FIRST: keep the soft power switch on, then catch the button that turned the board on.
+  pinMode(POWER_HOLD, OUTPUT);
+  digitalWrite(POWER_HOLD, HIGH);
+  readBootButton();
+
   Serial.begin(9600);
 
   radio.setOnPacket(handlePacket);
@@ -414,26 +330,19 @@ void setup() {
   nurse.setOnNursePressed(onNursePressed);
   nurse.setOnResetPressed(onResetPressed);
   nurse.setOnEmergencyPressed(onEmergencyPressed);
-  // nurse.setOnBusy(onNursePressed);
-  // nurse.setOnIdle(onResetPressed);
-  // nurse.setOnEmergency(onEmergencyPressed);
   nurse.addExtraButton(BUTTON_E1, onExtra1Pressed);
   nurse.addExtraButton(BUTTON_E2, onExtra2Pressed);
   nurse.addExtraButton(BUTTON_E3, onExtra3Pressed);
-
   nurse.initHardware();
+  nurse.syncStates();                // the power-up button is handled below, not again by tick()
+
+  lastPressMs = millis();
+  if (bootPress) bootPress();
 }
-#if (NODE_ID == GATEWAY_ID)
-long lastLEDTIME;
-#endif
+
 void loop() {
   radio.loop();
   nurse.tick();
   schedulerLoop();
-  #if (NODE_ID == GATEWAY_ID)
-  if(millis()-lastLEDTIME>5000){
-    lastLEDTIME = millis();
-    digitalWrite(DOOR_INDICATOR,LOW);
-  }
-  #endif
+  powerOffWhenDone();
 }

@@ -28,7 +28,14 @@ calls of its own rooms. No booster needs to know which room belongs to which sta
   collided call would be lost.
 
 ## Your calling units (ready to upload)
-- `calling_unit/CALLING_UNIT_BATTERY/`: your battery unit (sends battery %), from `battery.ino`.
+- `calling_unit/CALLING_UNIT_BATTERY/`: your battery unit, version 4 (sends battery %), for the battery-circuit
+  board with the soft power switch.
+  - Any single press: the red sticker LED (A0) blinks 2 s at once; it does not wait for the gateway ACK.
+    Every button sends; the radio still retries until the gateway ACKs (up to ~8 s).
+  - Pin 5 (PD3) is set HIGH first thing in setup() to keep the board on, and set LOW when the blink and
+    the radio are done, so the board switches itself off (15 s safety limit).
+  - The button that powered the board is read straight away in setup(). Use Optiboot or no bootloader
+    so the board starts before a short press ends.
 - `calling_unit/CALLING_UNIT_POWER/`: your wall-power unit, from `power.ino` (Serial 2400, state machine NURSE -> EMER -> RESET).
 - Buttons, LEDs, pins (NURSE 7, RESET 6, EMER 8, extras A3/A2/A4, sticker LED A0, door A1, signal LED A5,
   LoRa CS 10 / RST 9 / DIO0 2), battery reading and state machine are unchanged.
@@ -36,8 +43,8 @@ calls of its own rooms. No booster needs to know which room belongs to which sta
 - Per unit set at the top of the sketch: `NODE_ID` (bed + 0x10), `NET_ID` (station), `FREQ_LORA` (same everywhere).
 - Your old hex files use 433 MHz (VANA wing 1) and 443 MHz (KSHEMA wing 2). With shared boosters ALL
   stations must use ONE frequency (default 443 MHz) and are separated by NET_ID instead.
-- Battery unit: `MAIN_DEBUG 1` keeps debug text in RAM (the old build used 1339 of 2048 bytes). Set it to 0
-  for installed units to leave more room for the new radio layer.
+- Battery unit: debug output (`MAIN_DEBUG`, `NURSE_DEBUG`, `SCHED_DEBUG`) is 0 in version 4 to save RAM and
+  battery. Set them to 1 only on the bench.
 - `calling_unit/CALLING_UNIT/` is only a simple test unit; use the two folders above for real rooms.
 
 ## How collisions are handled
