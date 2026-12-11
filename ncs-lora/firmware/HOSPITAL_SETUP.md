@@ -36,7 +36,12 @@ calls of its own rooms. No booster needs to know which room belongs to which sta
     the radio are done, so the board switches itself off (15 s safety limit).
   - The button that powered the board is read straight away in setup(). Use Optiboot or no bootloader
     so the board starts before a short press ends.
-- `calling_unit/CALLING_UNIT_POWER/`: your wall-power unit, from `power.ino` (Serial 2400, state machine NURSE -> EMER -> RESET).
+- `calling_unit/CALLING_UNIT_POWER/`: your wall-power unit, version 4 (Serial 2400). Runs on the battery-circuit
+  board with pin 5 (PD3) held HIGH, so it stays on.
+  - Red sticker LED (A0) turns ON only when the gateway ACKs a call and stays ON until a reset is ACKed.
+    Gateway off -> no ACK -> the LED does not change.
+  - Reset: a single press always sends. Code blue (EXTRA2) is sent only after a nurse call was ACKed.
+    Nurse, emergency, pantry and EXTRA1 always send.
 - Buttons, LEDs, pins (NURSE 7, RESET 6, EMER 8, extras A3/A2/A4, sticker LED A0, door A1, signal LED A5,
   LoRa CS 10 / RST 9 / DIO0 2), battery reading and state machine are unchanged.
 - Only `wireless.h`, `wireless.ino`, `packet.h` were replaced and `nursenet.h` added.
