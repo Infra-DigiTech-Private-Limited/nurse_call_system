@@ -13,12 +13,16 @@
 // #####################################################################
 
 // ======================= CALLING_UNIT_POWER.ino =======================
-// VERSION 11 (2026-12-16)
+// VERSION 12 (2026-12-16)
+//   - POWER CUT: the open call is saved in EEPROM. When power comes back the unit continues
+//     from there: LED steady ON (call) or blinking (emergency) until reset.
+//   - Emergency blinks FAST: 250 ms ON / 250 ms OFF (2 blinks per second).
+// (from VERSION 11, 2026-12-16)
 //   NURSE, CODE BLUE, PANTRY, EXTRA1 : sent to the gateway. When the gateway ACKs ->
 //                                      red LED STEADY ON until reset. First click only:
 //                                      while a call is on, these buttons do nothing.
 //   EMERGENCY : only after a nurse call is on. When the gateway ACKs ->
-//               red LED BLINKS 1 s ON / 1 s OFF until reset. Pressing it again does nothing.
+//               red LED BLINKS fast until reset. Pressing it again does nothing.
 //   RESET     : red LED OFF at once, and the reset is sent to the gateway.
 //   Gateway OFF -> no ACK -> the LED never lights up.
 // Your original calling unit (buttons, LEDs, battery, state machine unchanged).
@@ -49,6 +53,7 @@
 #include "nurse.h"
 #include "wireless.h"
 #include "scheduler.h"
+#include <EEPROM.h>
 
 
 
@@ -67,6 +72,44 @@ static uint8_t  pendingCode  = 0;   // which button's event is waiting for the A
 static bool callActive  = false;   // a call (nurse / code blue / pantry / extra1) ACKed, not reset yet
 static bool nurseOn     = false;   // that call was NURSE (emergency allowed)
 static bool emerSent    = false;   // emergency ACKed, not reset yet (LED blinking)
+
+// ---- keep the call state through a power cut (EEPROM) ----
+// Written only when the state changes (ACK of a call / emergency, or reset). The writes rotate over
+// a ring of 128 EEPROM cells (wear levelling), so even 100 calls a day last for decades.
+// Each cell: bit7 = lap (flips every time the ring wraps), bits 6..3 = 1010 marker, bits 2..0 = state.
+#define EE_RING_START  16
+#define EE_RING_LEN    128
+#define EE_MARK        0x50              // bits 6..3 = 1010 (a fresh chip reads 0xFF = not valid)
+static uint8_t eePos = EE_RING_LEN - 1;  // last written cell
+static uint8_t eeLap = 1;
+static uint8_t eeLast = 0;               // last saved state
+
+static bool eeValid(uint8_t b) { return (b & 0x78) == EE_MARK; }
+
+static void saveState() {
+  uint8_t st = (callActive ? 1 : 0) | (nurseOn ? 2 : 0) | (emerSent ? 4 : 0);
+  if (st == eeLast) return;              // nothing changed: no write
+  if (++eePos >= EE_RING_LEN) { eePos = 0; eeLap ^= 1; }
+  EEPROM.update(EE_RING_START + eePos, (uint8_t)((eeLap << 7) | EE_MARK | st));
+  eeLast = st;
+}
+
+static void loadState() {
+  uint8_t b0 = EEPROM.read(EE_RING_START);
+  if (!eeValid(b0)) return;              // never saved (new chip): stay idle
+  uint8_t lap = b0 >> 7, i = 0;          // newest cell = last one of the current lap
+  while (i + 1 < EE_RING_LEN) {
+    uint8_t b = EEPROM.read(EE_RING_START + i + 1);
+    if (!eeValid(b) || (b >> 7) != lap) break;
+    i++;
+  }
+  eePos = i; eeLap = lap;
+  uint8_t st = EEPROM.read(EE_RING_START + i) & 7;
+  eeLast     = st;
+  callActive = st & 1;
+  nurseOn    = st & 2;
+  emerSent   = st & 4;
+}
 
 // Works for BOTH gateway (NODE_ID==0x01) and normal nodes.
 // Assumes:
@@ -270,7 +313,7 @@ static void handlePacket(const Packet& pkt) {
 }
 
 // ---- red (sticker) LED ----
-#define EMER_BLINK_MS 1000            // emergency: LED 1 s ON, 1 s OFF, repeating until reset
+#define EMER_BLINK_MS 250             // emergency: LED 250 ms ON / 250 ms OFF (fast), until reset
 
 SchedHandle hBlink = 0;
 static uint8_t blinkPhase = 0;
@@ -297,13 +340,14 @@ static void ledBlink() {
 static void applyConfirmed(uint8_t code) {
   if (code == CODE_RESET) return;     // LED was already turned off when reset was pressed
   if (code == CODE_EMER) {            // emergency accepted -> blink 1 s / 1 s until reset
-    if (nurseOn) { emerSent = true; ledBlink(); }
+    if (nurseOn) { emerSent = true; ledBlink(); saveState(); }
     return;
   }
   // nurse / code blue / pantry / extra1 accepted -> steady on until reset
   callActive = true;
   nurseOn    = (code == CODE_NURSE);
   ledOn();
+  saveState();
 }
 
 static void handleAck(uint32_t packetId, uint8_t from) {
@@ -356,11 +400,12 @@ void onResetPressed() {
   callActive = false;                            // clear at once
   nurseOn    = false;
   emerSent   = false;
+  saveState();                                   // a power cut now must not bring the call back
   ledOff();                                      // LED off at once
   sendEventToGateway(CODE_RESET);                // tell the gateway (radio retries until ACK)
 }
 
-#define FW_VERSION "11"
+#define FW_VERSION "12"
 #define POWER_HOLD 3            // ATmega328P pin 5 (PD3): battery-circuit power hold
 
 void setup() {
@@ -388,6 +433,11 @@ void setup() {
   nurse.addExtraButton(BUTTON_E3, onExtra3Pressed);
 
   nurse.initHardware();
+
+  // Power came back: continue the call that was open before the power cut.
+  loadState();
+  if (emerSent)        ledBlink();               // emergency was on -> blink again
+  else if (callActive) ledOn();                  // a call was on    -> steady on again
   Serial.print("?");
   delay(100);
   Serial.print("?");

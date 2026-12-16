@@ -36,11 +36,14 @@ calls of its own rooms. No booster needs to know which room belongs to which sta
   - Pin 5 (PD3) HIGH holds the power on; when the LED is off and the radio is done, pin 5 goes LOW and
     the board switches itself off (15 s safety limit). A press while switching off sets it HIGH again.
   - Use no bootloader (Upload Using Programmer) or Optiboot, so the board starts before a short tap ends.
-- `calling_unit/CALLING_UNIT_POWER/`: wall-power unit, version 11 (Serial 2400). Battery-circuit board with
+- `calling_unit/CALLING_UNIT_POWER/`: wall-power unit, version 12 (Serial 2400). Battery-circuit board with
   pin 5 (PD3) held HIGH, so it stays on. The red LED changes only on the gateway's ACK.
   - Nurse, code blue, pantry, EXTRA1: LED steady ON from the ACK until reset. First click only: while a
     call is on, these buttons do nothing.
-  - Emergency: only after a nurse call is on; LED blinks 1 s on / 1 s off from its ACK until reset.
+  - Emergency: only after a nurse call is on; LED blinks fast (250 ms on / 250 ms off) from its ACK
+    until reset.
+  - Power cut: the open call is kept in EEPROM (128-cell ring, written only on a change), so after the
+    power comes back the LED continues (steady on / blinking) until reset.
   - Reset: LED off at once and the reset is sent (it never waits behind another press).
   - Gateway off -> no ACK -> the LED never lights up.
 - Buttons, LEDs, pins (NURSE 7, RESET 6, EMER 8, extras A3/A2/A4, sticker LED A0, door A1, signal LED A5,
