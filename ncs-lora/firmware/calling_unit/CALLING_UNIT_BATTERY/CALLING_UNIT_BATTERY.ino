@@ -13,12 +13,11 @@
 // #####################################################################
 
 // ======================= CALLING_UNIT_BATTERY.ino =======================
-// BATTERY PROGRAM VERSION 7 (2026-12-16) - battery-circuit board (soft power switch)
+// BATTERY PROGRAM VERSION 8 (2026-12-16) - battery-circuit board (soft power switch)
+//   - Every press (emergency too): red LED STEADY ON for 0.5 s (no blinking), then off, then idle.
 //   - EMERGENCY works only after a NURSE call: pressed directly it does nothing (no LED, not sent).
-//     After a nurse call: red LED BLINKS for 1 s (not continuously), then off, call sent.
 //   - "Nurse call made" is kept in EEPROM (the board switches off between presses);
 //     RESET clears it. 128-cell ring, so the EEPROM does not wear out.
-//   - Every other press: red LED STEADY ON for 1 s (no blinking), then off, then the board goes idle.
 //   - No waiting for the gateway ACK for the LED.
 //   - Red LED turns on the moment the board gets power (before the radio starts).
 //   - The button that powered the board is read straight away, so short presses work.
@@ -237,19 +236,15 @@ static void handleAck(uint32_t packetId, uint8_t from) {
 
 // ---- press LED + soft power switch ----
 #define POWER_HOLD          3        // ATmega328P pin 5 (PD3): HIGH = stay on, LOW = switch off
-#define PRESS_LED_MS        1000     // red LED on for 1 s after a press
-#define EMER_BLINK_MS       125      // emergency: LED toggles every 125 ms during that 1 s (4 blinks)
+#define PRESS_LED_MS        500      // red LED steady ON for 0.5 s after a press (no blinking)
 #define MAX_ON_MS           15000UL  // safety: switch off 15 s after the last press at the latest
 
-SchedHandle hLedOff = 0;             // one-shot task that ends the 1 s
-SchedHandle hBlink  = 0;             // repeating task while the emergency LED blinks
+SchedHandle hLedOff = 0;             // one-shot task that turns the LED off
 static bool     ledOn = false;
-static uint8_t  blinkPhase = 0;
 static uint32_t lastPressMs = 0;
 
 static void ledOffNow() {
   if (hLedOff) { removeAfter(hLedOff); hLedOff = 0; }
-  if (hBlink)  { removeEvery(hBlink);  hBlink  = 0; }
   digitalWrite(STICKER_LED, LOW);
   ledOn = false;
 }
@@ -259,26 +254,11 @@ static void ledOffTask(void* ctx) {
   ledOffNow();
 }
 
-static void flashLed(void* ctx) {
-  blinkPhase ^= 1;
-  digitalWrite(STICKER_LED, blinkPhase ? HIGH : LOW);
-}
-
-// LED steady on for 1 s. A new press starts the 1 s again.
+// LED steady on for 0.5 s. A new press starts the 0.5 s again.
 static void startPressLed() {
   ledOffNow();
   ledOn = true;
   digitalWrite(STICKER_LED, HIGH);
-  hLedOff = addAfter(PRESS_LED_MS, ledOffTask, nullptr);
-}
-
-// LED blinks for 1 s (emergency), then off.
-static void startEmergencyBlink() {
-  ledOffNow();
-  ledOn = true;
-  blinkPhase = 1;
-  digitalWrite(STICKER_LED, HIGH);
-  hBlink  = addEvery(EMER_BLINK_MS, flashLed, nullptr);
   hLedOff = addAfter(PRESS_LED_MS, ledOffTask, nullptr);
 }
 
@@ -329,11 +309,11 @@ static void sendEventToGateway(uint8_t code) {
   }
 }
 
-// Every button: LED on 1 s at once, then send. No waiting for the ACK.
+// Every button: LED on 0.5 s at once, then send. No waiting for the ACK.
 static void onPress(uint8_t code) {
   digitalWrite(POWER_HOLD, HIGH);    // stay on (also if we had already started switching off)
   lastPressMs = millis();
-  if (code == CODE_EMER) startEmergencyBlink(); else startPressLed();
+  startPressLed();
   sendEventToGateway(code);
 }
 
@@ -404,10 +384,10 @@ void setup() {
 
   lastPressMs = millis();
   if (bootPress) {
-    bootPress();                     // LED on 1 s + send the call
+    bootPress();                     // LED on 0.5 s + send the call
   } else {
     // Power came from a press, but the finger left before we could read the button.
-    // We cannot know which call it was, so nothing is sent; the LED still lights for 1 s.
+    // We cannot know which call it was, so nothing is sent; the LED still lights for 0.5 s.
     DEBUG_PRINTLN("button released too early: LED only");
     startPressLed();
   }

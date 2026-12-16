@@ -28,13 +28,13 @@ calls of its own rooms. No booster needs to know which room belongs to which sta
   collided call would be lost.
 
 ## Your calling units (ready to upload)
-- `calling_unit/CALLING_UNIT_BATTERY/`: battery unit, version 7 (sends battery %). Battery-circuit board
+- `calling_unit/CALLING_UNIT_BATTERY/`: battery unit, version 8 (sends battery %). Battery-circuit board
   with the soft power switch.
-  - Any press: red sticker LED (A0) steady ON for 1 s (no blinking), then off; it does not wait for the ACK.
-    The radio retries until the gateway ACKs (up to ~8 s).
-  - Emergency works only after a nurse call: pressed directly it does nothing (no LED, not sent). After a
-    nurse call the LED blinks for 1 s (not continuously). "Nurse call made" is kept in EEPROM (128-cell
-    ring) because the board switches off between presses; reset clears it.
+  - Any press (emergency too): red sticker LED (A0) steady ON for 0.5 s (no blinking), then off; it does
+    not wait for the ACK. The radio retries until the gateway ACKs (up to ~8 s).
+  - Emergency works only after a nurse call: pressed directly it does nothing (no LED, not sent).
+    "Nurse call made" is kept in EEPROM (128-cell ring) because the board switches off between presses;
+    reset clears it.
   - The LED turns on the moment the board gets power, and the button that powered it is read at once.
   - Pin 5 (PD3) HIGH holds the power on; when the LED is off and the radio is done, pin 5 goes LOW and
     the board switches itself off (15 s safety limit). A press while switching off sets it HIGH again.
