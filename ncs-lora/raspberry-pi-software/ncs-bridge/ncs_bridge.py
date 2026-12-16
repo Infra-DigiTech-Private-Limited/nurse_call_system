@@ -26,7 +26,9 @@ Settings (environment, normally from /etc/ncs-bridge.conf via the systemd servic
     NCS_LORA_BAUD   9600
     NCS_BACKEND     http://localhost:8001
     NCS_STATION     label for the log only (e.g. "Station 1")
-    NCS_COOLDOWN    seconds: same CODE+bed again within this time is ignored (default 3)
+    NCS_COOLDOWN    seconds: the same CODE for a bed again within this time is ignored, but only
+                    if nothing else came from that bed in between (default 3). NURSE, RESET,
+                    NURSE within 3 s therefore all go through.
 
 Run by hand:   python3 ncs_bridge.py -v
 Test, no HW:   echo "NURSE,18,65,87" | python3 ncs_bridge.py --stdin
@@ -120,7 +122,7 @@ def put(code, device, body, retries=5):
 class Bridge:
     def __init__(self):
         self.q = queue.Queue(maxsize=200)
-        self.last = {}                               # (code, device) -> time
+        self.last = {}                               # device -> (last code, time)
         threading.Thread(target=self._worker, daemon=True).start()
 
     def handle(self, line):
@@ -131,11 +133,13 @@ class Bridge:
             return False
         code, device, body = parsed
         now = time.monotonic()
-        key = (code, device)
-        if now - self.last.get(key, -1e9) < COOLDOWN:
+        # Drop only a true repeat: the same code for this bed with nothing else in between.
+        # (The gateway already removes radio retries; this is a second safety net.)
+        last_code, last_t = self.last.get(device, (None, -1e9))
+        if code == last_code and now - last_t < COOLDOWN:
             log.info("duplicate ignored: %s", line.strip())
             return False
-        self.last[key] = now
+        self.last[device] = (code, now)
         log.info("RX %s", line.strip())
         try:
             self.q.put_nowait((code, device, body))
