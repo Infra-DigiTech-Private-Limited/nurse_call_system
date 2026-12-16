@@ -60,6 +60,7 @@ public:
   // ---- main lifecycle ----
   void initHardware();   // sets pinModes, initial states
   void tick();           // call every loop; debounces + fires callbacks once per press
+  void syncStates();     // take the current pin levels as "already seen" (no callback for a button held at power-up)
 
   // ---- state ----
   void setState(State s);
