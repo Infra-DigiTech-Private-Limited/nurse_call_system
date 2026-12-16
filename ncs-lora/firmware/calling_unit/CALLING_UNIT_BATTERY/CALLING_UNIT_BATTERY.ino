@@ -13,8 +13,12 @@
 // #####################################################################
 
 // ======================= CALLING_UNIT_BATTERY.ino =======================
-// BATTERY PROGRAM VERSION 6 (2026-12-16) - battery-circuit board (soft power switch)
-//   - Any press: red LED STEADY ON for 1 s (no blinking), then off, then the board goes idle.
+// BATTERY PROGRAM VERSION 7 (2026-12-16) - battery-circuit board (soft power switch)
+//   - EMERGENCY works only after a NURSE call: pressed directly it does nothing (no LED, not sent).
+//     After a nurse call: red LED BLINKS for 1 s (not continuously), then off, call sent.
+//   - "Nurse call made" is kept in EEPROM (the board switches off between presses);
+//     RESET clears it. 128-cell ring, so the EEPROM does not wear out.
+//   - Every other press: red LED STEADY ON for 1 s (no blinking), then off, then the board goes idle.
 //   - No waiting for the gateway ACK for the LED.
 //   - Red LED turns on the moment the board gets power (before the radio starts).
 //   - The button that powered the board is read straight away, so short presses work.
@@ -51,6 +55,7 @@
 #include "nurse.h"
 #include "wireless.h"
 #include "scheduler.h"
+#include <EEPROM.h>
 
 
 
@@ -232,15 +237,19 @@ static void handleAck(uint32_t packetId, uint8_t from) {
 
 // ---- press LED + soft power switch ----
 #define POWER_HOLD          3        // ATmega328P pin 5 (PD3): HIGH = stay on, LOW = switch off
-#define PRESS_LED_MS        1000     // red LED steady ON for 1 s after a press (no blinking)
+#define PRESS_LED_MS        1000     // red LED on for 1 s after a press
+#define EMER_BLINK_MS       125      // emergency: LED toggles every 125 ms during that 1 s (4 blinks)
 #define MAX_ON_MS           15000UL  // safety: switch off 15 s after the last press at the latest
 
-SchedHandle hLedOff = 0;             // one-shot task that turns the LED off
+SchedHandle hLedOff = 0;             // one-shot task that ends the 1 s
+SchedHandle hBlink  = 0;             // repeating task while the emergency LED blinks
 static bool     ledOn = false;
+static uint8_t  blinkPhase = 0;
 static uint32_t lastPressMs = 0;
 
 static void ledOffNow() {
   if (hLedOff) { removeAfter(hLedOff); hLedOff = 0; }
+  if (hBlink)  { removeEvery(hBlink);  hBlink  = 0; }
   digitalWrite(STICKER_LED, LOW);
   ledOn = false;
 }
@@ -250,12 +259,59 @@ static void ledOffTask(void* ctx) {
   ledOffNow();
 }
 
-// LED on for 1 s. A new press starts the 1 s again.
+static void flashLed(void* ctx) {
+  blinkPhase ^= 1;
+  digitalWrite(STICKER_LED, blinkPhase ? HIGH : LOW);
+}
+
+// LED steady on for 1 s. A new press starts the 1 s again.
 static void startPressLed() {
-  if (hLedOff) { removeAfter(hLedOff); hLedOff = 0; }
+  ledOffNow();
   ledOn = true;
   digitalWrite(STICKER_LED, HIGH);
   hLedOff = addAfter(PRESS_LED_MS, ledOffTask, nullptr);
+}
+
+// LED blinks for 1 s (emergency), then off.
+static void startEmergencyBlink() {
+  ledOffNow();
+  ledOn = true;
+  blinkPhase = 1;
+  digitalWrite(STICKER_LED, HIGH);
+  hBlink  = addEvery(EMER_BLINK_MS, flashLed, nullptr);
+  hLedOff = addAfter(PRESS_LED_MS, ledOffTask, nullptr);
+}
+
+// ---- "nurse call made" kept through the power-off between presses (EEPROM) ----
+// Written only when it changes (nurse sets it, reset clears it), rotating over a ring of 128 cells.
+// Each cell: bit7 = lap (flips when the ring wraps), bits 6..3 = 1010 marker, bit0 = nurse called.
+#define EE_RING_START  16
+#define EE_RING_LEN    128
+#define EE_MARK        0x50              // a fresh chip reads 0xFF = not valid
+static uint8_t eePos = EE_RING_LEN - 1;
+static uint8_t eeLap = 1;
+static bool    nurseCalled = false;
+
+static bool eeValid(uint8_t b) { return (b & 0x78) == EE_MARK; }
+
+static void saveNurseCalled(bool v) {
+  if (v == nurseCalled) return;          // no change: no write
+  nurseCalled = v;
+  if (++eePos >= EE_RING_LEN) { eePos = 0; eeLap ^= 1; }
+  EEPROM.update(EE_RING_START + eePos, (uint8_t)((eeLap << 7) | EE_MARK | (v ? 1 : 0)));
+}
+
+static void loadNurseCalled() {
+  uint8_t b0 = EEPROM.read(EE_RING_START);
+  if (!eeValid(b0)) return;              // never saved (new chip): no nurse call
+  uint8_t lap = b0 >> 7, i = 0;
+  while (i + 1 < EE_RING_LEN) {
+    uint8_t b = EEPROM.read(EE_RING_START + i + 1);
+    if (!eeValid(b) || (b >> 7) != lap) break;
+    i++;
+  }
+  eePos = i; eeLap = lap;
+  nurseCalled = EEPROM.read(EE_RING_START + i) & 1;
 }
 
 static void sendEventToGateway(uint8_t code) {
@@ -273,20 +329,26 @@ static void sendEventToGateway(uint8_t code) {
   }
 }
 
-// Every button: LED on 1 s at once, then send. No waiting for the ACK, no state rules.
+// Every button: LED on 1 s at once, then send. No waiting for the ACK.
 static void onPress(uint8_t code) {
   digitalWrite(POWER_HOLD, HIGH);    // stay on (also if we had already started switching off)
   lastPressMs = millis();
-  startPressLed();
+  if (code == CODE_EMER) startEmergencyBlink(); else startPressLed();
   sendEventToGateway(code);
 }
 
-void onNursePressed()     { DEBUG_PRINTLN("nurse");     onPress(CODE_NURSE);  }
-void onResetPressed()     { DEBUG_PRINTLN("reset");     onPress(CODE_RESET);  }
-void onEmergencyPressed() { DEBUG_PRINTLN("emergency"); onPress(CODE_EMER);   }
+void onNursePressed()     { DEBUG_PRINTLN("nurse");     saveNurseCalled(true);  onPress(CODE_NURSE);  }
+void onResetPressed()     { DEBUG_PRINTLN("reset");     saveNurseCalled(false); onPress(CODE_RESET);  }
 void onExtra1Pressed()    { DEBUG_PRINTLN("extra1");    onPress(CODE_EXTRA1); }
 void onExtra2Pressed()    { DEBUG_PRINTLN("code blue"); onPress(CODE_EXTRA2); }
 void onExtra3Pressed()    { DEBUG_PRINTLN("pantry");    onPress(CODE_EXTRA3); }
+
+// Emergency only after a nurse call: pressed directly -> nothing (no LED, nothing sent).
+void onEmergencyPressed() {
+  if (!nurseCalled) { DEBUG_PRINTLN("emergency ignored: no nurse call"); return; }
+  DEBUG_PRINTLN("emergency");
+  onPress(CODE_EMER);
+}
 
 // Switch the board off once the LED is off and the radio has nothing left to send.
 static void powerOffWhenDone() {
@@ -317,8 +379,11 @@ void setup() {
   pinMode(POWER_HOLD, OUTPUT);
   digitalWrite(POWER_HOLD, HIGH);
   pinMode(STICKER_LED, OUTPUT);
-  digitalWrite(STICKER_LED, HIGH);   // instant feedback, before the radio starts
   readBootButton();
+  loadNurseCalled();
+  // instant LED feedback, before the radio starts - but not for an emergency press without a
+  // nurse call (that press must do nothing)
+  if (!(bootPress == onEmergencyPressed && !nurseCalled)) digitalWrite(STICKER_LED, HIGH);
 
   Serial.begin(9600);
 
