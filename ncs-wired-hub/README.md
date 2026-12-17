@@ -6,9 +6,9 @@ The hub reads 28 wired bed lines through EL817 optocouplers, decodes the call ty
 
 | Path | Contents |
 |---|---|
-| [circuit/NCS_Wired_Hub_Connection_Diagram.pdf](circuit/NCS_Wired_Hub_Connection_Diagram.pdf) | One-page connection diagram (Rev F). The PNG is the same page as an image. |
-| [firmware/MVV1.ASM](firmware/MVV1.ASM) | Firmware for panel 01 |
-| [firmware/MVV12.ASM](firmware/MVV12.ASM) | Firmware for panel 02. Same as MVV1 except `PNO EQU 02`. |
+| [NCS_Wired_Hub_Connection_Diagram.pdf](NCS_Wired_Hub_Connection_Diagram.pdf) | One-page connection diagram (Rev F), drawn by Muthukrishnan. The PNG is the same page as an image. |
+| [MVV1.ASM](MVV1.ASM) | Firmware for panel 01 |
+| [MVV12.ASM](MVV12.ASM) | Firmware for panel 02. Same as MVV1 except `PNO EQU 02`. |
 
 ## Main parts
 
