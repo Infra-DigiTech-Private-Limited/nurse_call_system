@@ -6,9 +6,17 @@ The hub reads 28 wired bed lines through EL817 optocouplers, decodes the call ty
 
 | Path | Contents |
 |---|---|
-| [NCS_Wired_Hub_Connection_Diagram.pdf](NCS_Wired_Hub_Connection_Diagram.pdf) | One-page connection diagram (Rev F), drawn by Muthukrishnan. The PNG is the same page as an image. |
-| [MVV1.ASM](MVV1.ASM) | Firmware for panel 01 |
-| [MVV12.ASM](MVV12.ASM) | Firmware for panel 02. Same as MVV1 except `PNO EQU 02`. |
+| [NCS_Wired_Hub_Connection_Diagram.pdf](NCS_Wired_Hub_Connection_Diagram.pdf) | 28-bed hub: one-page connection diagram (Rev F) |
+| [NCS_56_Bed_Full_Circuit.pdf](NCS_56_Bed_Full_Circuit.pdf) | 56-bed system: Hub 1 + Hub 2 + combiner + Pi, every component, one A1 sheet (Rev A) |
+| [NCS_56_Bed_Combiner_and_System.pdf](NCS_56_Bed_Combiner_and_System.pdf) | 56-bed system, 2 sheets: combiner circuit, system wiring (Rev A) |
+| [MVV1.ASM](MVV1.ASM) | Firmware for panel 01 (hub 1) |
+| [MVV12.ASM](MVV12.ASM) | Firmware for panel 02 (hub 2). Same as MVV1 except `PNO EQU 02`. |
+
+Each PDF has a PNG of the same page beside it. Drawn by Muthukrishnan, reviewed by Girish.
+
+## 56-bed system
+
+Two hubs feed one combiner. Each hub's J2 (TX pin 14, RX pin 13, GND) goes to its own ILX232N on the combiner. The STM32 reads hub 1 on USART2 (PA2 / PA3) and hub 2 on USART3 (PB10 / PB11), and sends both to the Raspberry Pi on USART1 (PA9 / PA10, GPIO header pins 10, 8, 6). The Pi tells the hubs apart by the panel number in each frame (01 or 02).
 
 ## Main parts
 
