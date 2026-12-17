@@ -1,12 +1,39 @@
+// #####################################################################
+// ##########   SET THESE FOR EACH CALLING UNIT BEFORE UPLOAD   ##########
+// #####################################################################
+#define BED_NUMBER  1                 // <-- bed number of THIS unit: 1 ... 238
+#define NODE_ID     (0x10 + BED_NUMBER) //  automatic: bed 1 = 0x11, bed 2 = 0x12 ... bed 18 = 0x22
+                                      //  (the Pi shows bed = NODE_ID - 0x10)
+#define NET_ID      0xBEEF            // nurse station: 1 = 0xBEEF, 2 = 0xBEF0, 3 = 0xBEF1
+                                      //  must match that station's GATEWAY.ino
+#define FREQ_LORA   443E6             // SAME on every unit, booster and gateway
+#if (BED_NUMBER < 1) || (BED_NUMBER > 238)
+  #error "BED_NUMBER must be 1 ... 238"
+#endif
+// #####################################################################
+
 // ======================= CALLING_UNIT_POWER.ino =======================
-// VERSION 4 (2026-12-11)
-//   - Red (sticker) LED turns ON when the gateway ACKs a call and STAYS ON until a reset is ACKed
-//   - Gateway off -> no ACK -> LED does not change
-// (from VERSION 3, 2026-12-10)
-//   - Reset: single press always sends
-//   - Code blue: sent only after a nurse call was ACKed (cleared when a reset is ACKed)
-//   - Emergency, pantry, extra1: always send
-//   - Pin 5 (PD3) held HIGH: battery-circuit power switch stays ON (no sleep)
+// VERSION 13 (2026-12-16)
+//   - The button that switches the board on is read AT ONCE, so a short press at power-up
+//     (e.g. reset after reconnecting) is never lost.
+//   - Power-up with no button: the saved state is sent again so the screen matches the unit:
+//       no call open  -> RESET            (clears a call still shown on the TV)
+//       call open     -> that call again  (the Pi ignores it if it is already shown)
+//       emergency on  -> NURSE, then EMER
+//     The LED does not wait for this; it shows the saved state at once.
+//   - EEPROM now also remembers WHICH call is open (nurse / code blue / pantry / extra1).
+// (from VERSION 12, 2026-12-16)
+//   - POWER CUT: the open call is saved in EEPROM. When power comes back the unit continues
+//     from there: LED steady ON (call) or blinking (emergency) until reset.
+//   - Emergency blinks FAST: 250 ms ON / 250 ms OFF (2 blinks per second).
+// (from VERSION 11, 2026-12-16)
+//   NURSE, CODE BLUE, PANTRY, EXTRA1 : sent to the gateway. When the gateway ACKs ->
+//                                      red LED STEADY ON until reset. First click only:
+//                                      while a call is on, these buttons do nothing.
+//   EMERGENCY : only after a nurse call is on. When the gateway ACKs ->
+//               red LED BLINKS fast until reset. Pressing it again does nothing.
+//   RESET     : red LED OFF at once, and the reset is sent to the gateway.
+//   Gateway OFF -> no ACK -> the LED never lights up.
 // Your original calling unit (buttons, LEDs, battery, state machine unchanged).
 // Only the radio layer was replaced: wireless.h / wireless.ino / packet.h / nursenet.h
 // (same API; adds random backoff, listen-before-talk and automatic retries until the gateway ACKs,
@@ -26,16 +53,6 @@
 #define DEBUG_ENABLED MAIN_DEBUG
 #define DEBUG_TAG "main"
 
-#define NODE_ID 0x11   // non-gateway node
-
-// ===================== SET PER UNIT / PER STATION =====================
-// NODE_ID above: bed + 0x10  (bed 1 = 0x11, bed 18 = 0x22). The Pi shows bed = NODE_ID - 0x10.
-// NET_ID: nurse station this room belongs to. Must match that station's GATEWAY.ino.
-//         Station 1 = 0xBEEF   Station 2 = 0xBEF0   Station 3 = 0xBEF1
-#define NET_ID     0xBEEF
-// FREQ_LORA: must be the SAME on every unit, booster and gateway of the shared network.
-#define FREQ_LORA  443E6
-// ======================================================================
 
 
 
@@ -45,6 +62,7 @@
 #include "nurse.h"
 #include "wireless.h"
 #include "scheduler.h"
+#include <EEPROM.h>
 
 
 
@@ -59,16 +77,13 @@ static bool     pendingAck   = false;
 static uint32_t pendingPid   = 0;
 static uint8_t  pendingCode  = 0;   // which button's event is waiting for the ACK
 
-// true after a NURSE call was ACKed by the gateway, false again after a RESET is ACKed.
-// Code blue is sent only while this is true. (Unit is always powered, so RAM keeps it.)
-static bool nurseCalled = false;
-
-
-// Works for BOTH gateway (NODE_ID==0x01) and normal nodes.
-// Assumes:
-// - Nodes send PKT_DATA to gateway with payload[0] = 0x12/0x13/0x14
-// - ACKs are handled inside LoraP2p (handlePacket won't see PKT_ACK)
-// - If later you want gateway to send commands/data back to nodes, extend below.
+// Call state: set by gateway ACKs, cleared at once by the RESET button (RAM; unit is always powered).
+static bool callActive  = false;   // a call (nurse / code blue / pantry / extra1) ACKed, not reset yet
+static bool nurseOn     = false;   // that call was NURSE (emergency allowed)
+static bool emerSent    = false;   // emergency ACKed, not reset yet (LED blinking)
+static uint8_t callCode = 0;       // which call is open (CODE_NURSE / EXTRA2 / EXTRA3 / EXTRA1)
+static bool pendingSync = false;   // the packet waiting for its ACK is a power-up re-send
+static uint8_t syncNext = 0;       // power-up re-send: send this code after the current one is ACKed
 
 #define GATEWAY_ID     0x01
 #define CODE_NURSE     0x12
@@ -77,6 +92,66 @@ static bool nurseCalled = false;
 #define CODE_EXTRA1    0x15
 #define CODE_EXTRA2    0x16
 #define CODE_EXTRA3    0x17
+
+// ---- keep the call state through a power cut (EEPROM) ----
+// Written only when the state changes (ACK of a call / emergency, or reset). The writes rotate over
+// a ring of 128 EEPROM cells (wear levelling), so even 100 calls a day last for decades.
+// Each cell: bit7 = lap (flips every time the ring wraps), bits 6..3 = 1010 marker, bits 2..0 = state:
+//   0 no call   1 nurse   2 code blue   3 pantry   4 extra1   5 nurse + emergency
+#define EE_RING_START  16
+#define EE_RING_LEN    128
+#define EE_MARK        0x50              // bits 6..3 = 1010 (a fresh chip reads 0xFF = not valid)
+static uint8_t eePos = EE_RING_LEN - 1;  // last written cell
+static uint8_t eeLap = 1;
+static uint8_t eeLast = 0;               // last saved state
+
+static bool eeValid(uint8_t b) { return (b & 0x78) == EE_MARK; }
+
+static uint8_t stateNow() {
+  if (!callActive) return 0;
+  if (emerSent) return 5;
+  switch (callCode) {
+    case CODE_EXTRA2: return 2;
+    case CODE_EXTRA3: return 3;
+    case CODE_EXTRA1: return 4;
+    default:          return 1;          // nurse
+  }
+}
+
+static void saveState() {
+  uint8_t st = stateNow();
+  if (st == eeLast) return;              // nothing changed: no write
+  if (++eePos >= EE_RING_LEN) { eePos = 0; eeLap ^= 1; }
+  EEPROM.update(EE_RING_START + eePos, (uint8_t)((eeLap << 7) | EE_MARK | st));
+  eeLast = st;
+}
+
+static void loadState() {
+  uint8_t b0 = EEPROM.read(EE_RING_START);
+  if (!eeValid(b0)) return;              // never saved (new chip): stay idle
+  uint8_t lap = b0 >> 7, i = 0;          // newest cell = last one of the current lap
+  while (i + 1 < EE_RING_LEN) {
+    uint8_t b = EEPROM.read(EE_RING_START + i + 1);
+    if (!eeValid(b) || (b >> 7) != lap) break;
+    i++;
+  }
+  eePos = i; eeLap = lap;
+  uint8_t st = EEPROM.read(EE_RING_START + i) & 7;
+  if (st > 5) st = 0;
+  eeLast = st;
+  static const uint8_t codeOf[6] = { 0, CODE_NURSE, CODE_EXTRA2, CODE_EXTRA3, CODE_EXTRA1, CODE_NURSE };
+  callActive = (st != 0);
+  callCode   = codeOf[st];
+  nurseOn    = (st == 1 || st == 5);
+  emerSent   = (st == 5);
+}
+
+// Works for BOTH gateway (NODE_ID==0x01) and normal nodes.
+// Assumes:
+// - Nodes send PKT_DATA to gateway with payload[0] = 0x12/0x13/0x14
+// - ACKs are handled inside LoraP2p (handlePacket won't see PKT_ACK)
+// - If later you want gateway to send commands/data back to nodes, extend below.
+
 
 long readVCC() {
   // Connect internal 1.1V ref to AREF, measure internal VCC channel
@@ -94,6 +169,7 @@ static void handleAckFail(uint32_t packetId, uint8_t to) {
   if (to != GATEWAY_ID) return;
   if (pendingAck && packetId == pendingPid) {
     pendingAck = false;              // no ACK after all retries: LED and state NOT changed
+    pendingSync = false; syncNext = 0;   // power-up re-send given up (gateway off)
     DEBUG_PRINTLN("NO ACK from gateway: LED unchanged");
   }
 }
@@ -265,106 +341,148 @@ static void handlePacket(const Packet& pkt) {
 #endif
 }
 
-// ---- ACK LED: the sticker (red) LED shows an ACKed, still-open call ----
-// Call ACKed (nurse, emergency, code blue, pantry, extra1) -> LED ON and it stays ON.
-// Reset ACKed -> LED OFF. No ACK (gateway off) -> LED unchanged.
+// ---- red (sticker) LED ----
+#define EMER_BLINK_MS 250             // emergency: LED 250 ms ON / 250 ms OFF (fast), until reset
 
-// Called only after the gateway ACK.
-static void applyConfirmed(uint8_t code) {
-  if (code == CODE_RESET) {
-    nurseCalled = false;                         // code blue blocked again
-    digitalWrite(STICKER_LED, LOW);              // call cleared -> LED off
-  } else {
-    if (code == CODE_NURSE) nurseCalled = true;  // code blue allowed now
-    digitalWrite(STICKER_LED, HIGH);             // call accepted -> LED on until reset
-  }
+SchedHandle hBlink = 0;
+static uint8_t blinkPhase = 0;
+
+void flashLed(void* ctx) {
+  blinkPhase ^= 1;
+  digitalWrite(STICKER_LED, blinkPhase ? HIGH : LOW);
 }
 
+static void stopBlink() {
+  if (hBlink) { removeEvery(hBlink); hBlink = 0; }
+}
+
+static void ledOff() { stopBlink(); digitalWrite(STICKER_LED, LOW);  }
+static void ledOn()  { stopBlink(); digitalWrite(STICKER_LED, HIGH); }
+static void ledBlink() {
+  if (hBlink) return;                 // already blinking
+  blinkPhase = 1;
+  digitalWrite(STICKER_LED, HIGH);
+  hBlink = addEvery(EMER_BLINK_MS, flashLed, nullptr);
+}
+
+// Called only when the gateway ACKs the packet we are waiting for.
+static void applyConfirmed(uint8_t code) {
+  if (code == CODE_RESET) return;     // LED was already turned off when reset was pressed
+  if (code == CODE_EMER) {            // emergency accepted -> fast blink until reset
+    if (nurseOn) { emerSent = true; ledBlink(); saveState(); }
+    return;
+  }
+  // nurse / code blue / pantry / extra1 accepted -> steady on until reset
+  callActive = true;
+  callCode   = code;
+  nurseOn    = (code == CODE_NURSE);
+  ledOn();
+  saveState();
+}
+
+static void sendEventToGateway(uint8_t code, bool sync);
 static void handleAck(uint32_t packetId, uint8_t from) {
   DEBUG_PRINTLN("ACK received");
   if (from != GATEWAY_ID) return;
   if (pendingAck && packetId == pendingPid) {
     pendingAck = false;
-    DEBUG_PRINTLN("ACK matched: applying LED state");
+    DEBUG_PRINTLN("ACK matched");
+    if (pendingSync) {                // power-up re-send: state is already set, only continue
+      uint8_t next = syncNext;
+      syncNext = 0;
+      pendingSync = false;
+      if (next) sendEventToGateway(next, true);
+      return;
+    }
     applyConfirmed(pendingCode);
-  } else {
-    DEBUG_PRINTLN("ACK did not match pending event");
   }
 }
 
-// Sends the event; the LED is NOT touched here. It changes only when the ACK arrives.
-static void sendEventToGateway(uint8_t code) {
+// Sends one event. While an earlier press is still waiting for its ACK, only RESET and EMERGENCY
+// may go out (they replace the waiting one; a late ACK for the old packet is ignored by the radio).
+// A power-up re-send can be replaced by any press.
+static void sendEventToGateway(uint8_t code, bool sync) {
   if ((uint8_t)NODE_ID == (uint8_t)GATEWAY_ID) return;
-
-  if (pendingAck) {                  // one call in flight at a time
-    DEBUG_PRINTLN("already waiting for ACK, ignoring press");
+  // A real press always replaces a power-up re-send (that is only a background tidy-up).
+  if (pendingAck && !pendingSync && !sync && code != CODE_RESET && code != CODE_EMER) {
+    DEBUG_PRINTLN("waiting for ACK, press ignored");
     return;
   }
-
-  #ifndef BATTERY
   uint8_t payload[1] = { code };
-  #else
-  long batt = readVCC();
-  float percent = (batt >= 4500) ? 100 : ((batt / 1000.0) - 3.2) / (4.5 - 3.2) * 100;
-  if (percent < 0) percent = 0;
-  uint8_t payload[2] = { code, (uint8_t)percent };
-  #endif
+  if (!radio.transmitDirect(GATEWAY_ID, PKT_DATA, payload, sizeof(payload))) {
+    DEBUG_PRINTLN("first send failed, radio will retry");
+  }
+  pendingPid  = radio.lastTxPacketId();   // remember it even if the first send failed
+  pendingCode = code;
+  pendingAck  = true;
+  pendingSync = sync;
+  if (!sync) syncNext = 0;            // a real press ends any power-up re-send
+}
+static void sendEventToGateway(uint8_t code) { sendEventToGateway(code, false); }
 
-  bool ok = radio.transmitDirect(GATEWAY_ID, PKT_DATA, payload, sizeof(payload));
-  if (!ok) DEBUG_PRINTLN("first send failed, radio will retry");
-
-  // The radio arms the ACK wait and retries even if the first send failed,
-  // so always remember this packet - otherwise a later ACK would be missed.
-  pendingPid   = radio.lastTxPacketId();
-  pendingCode  = code;
-  pendingAck   = true;
+// First click: nurse / code blue / pantry / extra1 are sent only when no call is on.
+static void sendCall(uint8_t code, const char* name) {
+  DEBUG_PRINTLN(name);
+  if (callActive) { DEBUG_PRINTLN("a call is already on: ignored, press reset"); return; }
+  sendEventToGateway(code);
 }
 
-// Nurse, reset, emergency, extra1 and pantry always send.
-// Code blue is sent only after a nurse call was ACKed (and not reset yet).
-// The red LED turns on when the gateway ACKs a call and stays on until a reset is ACKed.
-void onNursePressed() {
-  DEBUG_PRINTLN("nurse button is pressed");
-  sendEventToGateway(CODE_NURSE);
-}
-
-void onResetPressed() {
-  DEBUG_PRINTLN("reset button is pressed");
-  sendEventToGateway(CODE_RESET);
-}
+void onNursePressed()  { sendCall(CODE_NURSE,  "NURSE pressed");     }
+void onExtra2Pressed() { sendCall(CODE_EXTRA2, "CODE BLUE pressed"); }
+void onExtra3Pressed() { sendCall(CODE_EXTRA3, "PANTRY pressed");    }
+void onExtra1Pressed() { sendCall(CODE_EXTRA1, "EXTRA1 pressed");    }
 
 void onEmergencyPressed() {
-  DEBUG_PRINTLN("emergency button is pressed");
+  DEBUG_PRINTLN("EMERGENCY pressed");
+  if (!nurseOn || emerSent) { DEBUG_PRINTLN("emergency ignored (needs nurse call on, once)"); return; }
   sendEventToGateway(CODE_EMER);
 }
 
-void onExtra1Pressed() {
-  DEBUG_PRINTLN("extra1 button is pressed");
-  sendEventToGateway(CODE_EXTRA1);
+void onResetPressed() {
+  DEBUG_PRINTLN("RESET pressed");
+  callActive = false;                            // clear at once
+  nurseOn    = false;
+  emerSent   = false;
+  callCode   = 0;
+  saveState();                                   // a power cut now must not bring the call back
+  ledOff();                                      // LED off at once
+  sendEventToGateway(CODE_RESET);                // tell the gateway (radio retries until ACK)
 }
 
-void onExtra2Pressed() {                         // CODE BLUE
-  if (!nurseCalled) {
-    DEBUG_PRINTLN("code blue ignored: press nurse call first");
-    return;
-  }
-  DEBUG_PRINTLN("code blue button is pressed");
-  sendEventToGateway(CODE_EXTRA2);
-}
-
-void onExtra3Pressed() {                         // PANTRY
-  DEBUG_PRINTLN("pantry button is pressed");
-  sendEventToGateway(CODE_EXTRA3);
-}
-
-#define FW_VERSION "4"
+#define FW_VERSION "13"
 #define POWER_HOLD 3            // ATmega328P pin 5 (PD3): battery-circuit power hold
+
+// ---- the press that switched the board on (battery-circuit board, soft switch not bridged) ----
+static ButtonHandler bootPress = nullptr;
+static uint8_t bootPin = 0xFF;                   // its pin; tick() ignores it until released once
+static void readBootButton() {
+  struct { uint8_t pin; ButtonHandler fn; } b[] = {
+    { BUTTON_NURSE, onNursePressed }, { BUTTON_EMER, onEmergencyPressed },
+    { BUTTON_E2, onExtra2Pressed },   { BUTTON_E3, onExtra3Pressed },
+    { BUTTON_RESET, onResetPressed }, { BUTTON_E1, onExtra1Pressed } };
+  for (uint8_t i = 0; i < sizeof(b) / sizeof(b[0]); i++) pinMode(b[i].pin, INPUT_PULLUP);
+  delayMicroseconds(100);
+  for (uint8_t i = 0; i < sizeof(b) / sizeof(b[0]); i++)
+    if (digitalRead(b[i].pin) == LOW) { bootPress = b[i].fn; bootPin = b[i].pin; return; }
+}
+// tick() would see the power-up button as a new press once setup() is done: skip that one.
+static bool skipBootRepeat(uint8_t pin) {
+  if (pin != bootPin) return false;
+  return true;
+}
+static void tickNurse()  { if (!skipBootRepeat(BUTTON_NURSE)) onNursePressed();     }
+static void tickReset()  { if (!skipBootRepeat(BUTTON_RESET)) onResetPressed();     }
+static void tickEmer()   { if (!skipBootRepeat(BUTTON_EMER))  onEmergencyPressed(); }
+static void tickE1()     { if (!skipBootRepeat(BUTTON_E1))    onExtra1Pressed();    }
+static void tickE2()     { if (!skipBootRepeat(BUTTON_E2))    onExtra2Pressed();    }
+static void tickE3()     { if (!skipBootRepeat(BUTTON_E3))    onExtra3Pressed();    }
 
 void setup() {
   // If the board is the battery-circuit PCB, keep its power switch ON all the time
   // (no sleep, never switches off). Harmless if pin 5 is not connected.
   pinMode(POWER_HOLD, OUTPUT);
   digitalWrite(POWER_HOLD, HIGH);
+  readBootButton();                              // catch the press that switched the board on
 
   Serial.begin(2400);
 
@@ -374,17 +492,22 @@ void setup() {
   radio.init();
 
   schedulerInit();
-  nurse.setOnNursePressed(onNursePressed);
-  nurse.setOnResetPressed(onResetPressed);
-  nurse.setOnEmergencyPressed(onEmergencyPressed);
+  nurse.setOnNursePressed(tickNurse);
+  nurse.setOnResetPressed(tickReset);
+  nurse.setOnEmergencyPressed(tickEmer);
   // nurse.setOnBusy(onNursePressed);
   // nurse.setOnIdle(onResetPressed);
   // nurse.setOnEmergency(onEmergencyPressed);
-  nurse.addExtraButton(BUTTON_E1, onExtra1Pressed);
-  nurse.addExtraButton(BUTTON_E2, onExtra2Pressed);
-  nurse.addExtraButton(BUTTON_E3, onExtra3Pressed);
+  nurse.addExtraButton(BUTTON_E1, tickE1);
+  nurse.addExtraButton(BUTTON_E2, tickE2);
+  nurse.addExtraButton(BUTTON_E3, tickE3);
 
   nurse.initHardware();
+
+  // Power came back: continue the call that was open before the power cut.
+  loadState();
+  if (emerSent)        ledBlink();               // emergency was on -> blink again
+  else if (callActive) ledOn();                  // a call was on    -> steady on again
   Serial.print("?");
   delay(100);
   Serial.print("?");
@@ -392,11 +515,22 @@ void setup() {
   Serial.print("?");
   delay(100);
   Serial.print("?");
+
+  if (bootPress) {
+    bootPress();                                 // the press that switched the board on
+  } else {
+    // Power came back with no button pressed: send the saved state again so the screen
+    // matches this unit (clears a stale call on the TV, or shows a call the Pi lost).
+    if (!callActive)   sendEventToGateway(CODE_RESET, true);
+    else if (emerSent) { sendEventToGateway(CODE_NURSE, true); syncNext = CODE_EMER; }
+    else               sendEventToGateway(callCode, true);
+  }
 }
 #if (NODE_ID == GATEWAY_ID)
 long lastLEDTIME;
 #endif
 void loop() {
+  if (bootPin != 0xFF && digitalRead(bootPin) == HIGH) bootPin = 0xFF;   // power-up button released
   radio.loop();
   nurse.tick();
   schedulerLoop();
