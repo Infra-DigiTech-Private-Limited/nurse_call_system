@@ -1,0 +1,14 @@
+[Unit]
+Description=NCSWire Python Script Service
+After=network.target
+
+[Service]
+User=digitech
+WorkingDirectory=/home/digitech/HUB_NCS/hub-bridge
+ExecStart=/usr/bin/python3 /home/digitech/HUB_NCS/hub-bridge/main.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

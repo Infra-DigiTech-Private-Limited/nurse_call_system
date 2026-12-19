@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sakra Hospital - User Settings</title>
+
+  <link href="css/bootstrap.css" rel="stylesheet">
+  <script src="js/jquery.js"></script>
+  <script src="js/socket.io.js"></script>
+  <script src="js/bootstrap.js"></script>
+
+  <style>
+    body {
+      background-color: #f7f9fb;
+      font-family: "Segoe UI", sans-serif;
+    }
+    .container {
+      max-width: 720px;
+      margin-top: 60px;
+      background: white;
+      border-radius: 12px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+      padding: 30px 40px;
+    }
+    .header {
+      text-align: center;
+      margin-bottom: 30px;
+    }
+    .header h2 {
+      color: #007bff;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+    .form-section {
+      margin-bottom: 30px;
+    }
+    .form-section h5 {
+      color: #333;
+      border-bottom: 2px solid #007bff;
+      display: inline-block;
+      padding-bottom: 4px;
+      margin-bottom: 15px;
+    }
+    .btn {
+      min-width: 120px;
+    }
+    #reportOutput {
+      max-height: 240px;
+      overflow-y: auto;
+      background: #f8f9fa;
+      border-radius: 6px;
+      padding: 10px;
+      font-family: monospace;
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <div class="header">
+      <h2>User Settings Panel</h2>
+      <p class="text-muted">Sakra Hospital - Nurse Calling System</p>
+    </div>
+
+    <!-- Date & Time -->
+    <div class="form-section">
+      <h5>Date & Time Settings</h5>
+      <div class="mb-3">
+        <label for="datetime" class="form-label">Set System Date & Time</label>
+        <input type="datetime-local" id="datetime" class="form-control">
+      </div>
+      <button id="updateTime" class="btn btn-primary">Update Time</button>
+    </div>
+
+    <!-- Delay Time -->
+    <div class="form-section">
+      <h5>Delay Time</h5>
+      <div class="input-group mb-3">
+        <input type="number" id="delayTime" class="form-control" placeholder="Enter delay in Minutes" min="0">
+        <button id="updateDelay" class="btn btn-success">Save</button>
+      </div>
+    </div>
+
+    <!-- Reset Counters -->
+    <div class="form-section">
+      <h5>Reset Counters</h5>
+      <button id="resetTAT" class="btn btn-danger me-2">Reset TAT</button>
+      <button id="resetCalls" class="btn btn-danger">Reset Total Calls</button>
+    </div>
+    <form action="/reboot">
+        <input type="submit" value="Reboot">
+      </form>
+      
+    
+
+    <div class="text-center">
+      <small class="text-muted">© 2025 Digitech Systems - All rights reserved.</small>
+    </div>
+  </div>
+
+  <script>
+    const apiBase = window.location.origin;
+
+    function sendUserSettings(data) {
+      $.ajax({
+        url: apiBase + '/usersettings',
+        type: 'PUT',
+        data: JSON.stringify(data),
+        contentType: 'application/json',
+        success: (res) => {
+          alert('✔️ ' + (res.message || 'Settings updated successfully'));
+        },
+        error: (xhr) => {
+          alert('❌ ' + (xhr.responseText || 'Error updating settings'));
+        }
+      });
+    }
+
+    $('#updateTime').click(() => {
+      const dateTime = $('#datetime').val();
+      if (!dateTime) return alert('Please select date and time');
+      sendUserSettings({ dateTime });
+    });
+
+    $('#updateDelay').click(() => {
+      const delay = parseInt($('#delayTime').val());
+      if (isNaN(delay)) return alert('Enter valid delay time');
+      sendUserSettings({ delayTime: delay });
+    });
+
+    $('#resetTAT').click(() => sendUserSettings({ resetTAT: true }));
+    $('#resetCalls').click(() => sendUserSettings({ resetTotalCalls: true }));
+
+    $('#readReport').click(() => {
+      const startDate = $('#startDate').val();
+      const endDate = $('#endDate').val();
+      if (!startDate || !endDate) return alert('Please select date range');
+
+      $.ajax({
+        url: apiBase + '/usersettings',
+        type: 'PUT',
+        contentType: 'application/json',
+        data: JSON.stringify({ readReport: { startDate, endDate } }),
+        success: (res) => {
+          const reportDiv = $('#reportOutput').empty();
+          if (res.report && res.report.length > 0) {
+            res.report.forEach(r => {
+              reportDiv.append($('<div>').text(JSON.stringify(r)));
+            });
+          } else {
+            reportDiv.html('<em>No logs found in the selected range.</em>');
+          }
+        },
+        error: (xhr) => {
+          alert('❌ Error fetching report');
+        }
+      });
+    });
+  </script>
+
+</body>
+</html>

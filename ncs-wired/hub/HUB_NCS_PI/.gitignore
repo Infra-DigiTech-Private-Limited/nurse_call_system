@@ -1,0 +1,44 @@
+# ---- Secrets ----
+.env
+*.env
+!.env.example
+activation.key
+*.key
+private_key.pem
+*_private*.pem
+
+# ---- Node.js ----
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm/
+
+# ---- Runtime data / logs ----
+server/logs/
+hub-bridge/hub_bridge.log*
+*.log
+*.log.[0-9]*
+dump.rdb
+*.rdb
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# ---- Editors / OS ----
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Backups / archives ----
+*.bak
+*.tmp
+*.zip

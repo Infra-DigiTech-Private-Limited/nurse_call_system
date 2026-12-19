@@ -12,6 +12,8 @@ The hub reads 28 wired bed lines through EL817 optocouplers, decodes the call ty
 | [MVV1.ASM](MVV1.ASM) | Firmware for panel 01 (hub 1) |
 | [MVV12.ASM](MVV12.ASM) | Firmware for panel 02 (hub 2). Same as MVV1 except `PNO EQU 02`. |
 
+Raspberry Pi software for the hub (server, hub bridge, display, docs): [HUB_NCS_PI/](HUB_NCS_PI/README.md).
+
 Each PDF has a PNG of the same page beside it. Drawn by Muthukrishnan, reviewed by Girish.
 
 ## 56-bed system
