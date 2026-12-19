@@ -1,0 +1,1179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Report Dashboard</title>
+    <script src="js/jquery.js"></script>
+    <script src="js/moment.js"></script>
+    <style>
+        :root {
+            --blue:      #0066cc;
+            --blue-dark: #004c99;
+            --ink:       #1f2933;
+            --muted:     #6b7480;
+            --line:      #e3e8ee;
+            --bg:        #eef4fa;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+            margin: 0;
+            padding: 0 0 48px 0;
+            background: var(--bg);
+            color: var(--ink);
+        }
+
+        .page {
+            max-width: 1180px;
+            margin: 0 auto;
+            padding: 0 20px;
+        }
+
+        /* ---------- header ---------- */
+        .topbar {
+            background: var(--blue);
+            color: #fff;
+            padding: 22px 20px;
+            margin-bottom: 26px;
+        }
+        .topbar h1 {
+            max-width: 1140px;
+            margin: 0 auto;
+            font-size: 1.5rem;
+            font-weight: 600;
+            letter-spacing: .2px;
+        }
+
+        /* ---------- cards ---------- */
+        .card {
+            background: #fff;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            box-shadow: 0 1px 3px rgba(16,24,40,.05);
+            margin-bottom: 22px;
+        }
+        .card-head {
+            padding: 14px 20px;
+            border-bottom: 1px solid var(--line);
+            font-weight: 600;
+            font-size: .95rem;
+            color: var(--ink);
+        }
+        .card-body { padding: 20px; }
+
+        /* ---------- date picker / filters (shared layout) ---------- */
+        .picker {
+            display: flex;
+            align-items: flex-end;
+            gap: 14px;
+            flex-wrap: wrap;
+        }
+        .field label {
+            display: block;
+            font-size: .8rem;
+            font-weight: 600;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: .4px;
+            margin-bottom: 6px;
+        }
+        .field input[type="date"],
+        .field input[type="text"],
+        .field select {
+            padding: 10px 12px;
+            font-size: 1rem;
+            border: 1px solid #c9d2dd;
+            border-radius: 7px;
+            background: #fff;
+            color: var(--ink);
+            min-width: 190px;
+        }
+        .field input[type="date"]:focus,
+        .field input[type="text"]:focus,
+        .field select:focus {
+            outline: none;
+            border-color: var(--blue);
+            box-shadow: 0 0 0 3px rgba(0,102,204,.12);
+        }
+        button.primary {
+            padding: 10px 22px;
+            font-size: 1rem;
+            font-weight: 600;
+            color: #fff;
+            background: var(--blue);
+            border: 1px solid var(--blue);
+            border-radius: 7px;
+            cursor: pointer;
+        }
+        button.primary:hover:enabled { background: var(--blue-dark); border-color: var(--blue-dark); }
+        button.primary:disabled { opacity: .55; cursor: not-allowed; }
+        button.ghost {
+            padding: 10px 18px;
+            font-size: .95rem;
+            font-weight: 600;
+            color: var(--blue);
+            background: #fff;
+            border: 1px solid #c9d2dd;
+            border-radius: 7px;
+            cursor: pointer;
+        }
+        button.ghost:hover { background: #f3f7fb; border-color: var(--blue); }
+        button.ghost:disabled { opacity: .55; cursor: not-allowed; }
+
+        /* quick range shortcuts sit on their own line, a little smaller */
+        .quick-ranges {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-top: 14px;
+        }
+        .quick-ranges button {
+            padding: 7px 14px;
+            font-size: .85rem;
+            font-weight: 600;
+            color: var(--blue);
+            background: #fff;
+            border: 1px solid #c9d2dd;
+            border-radius: 20px;
+            cursor: pointer;
+        }
+        .quick-ranges button:hover { background: #f3f7fb; border-color: var(--blue); }
+
+        .range-note {
+            margin-top: 14px;
+            font-size: .85rem;
+            color: var(--muted);
+            line-height: 1.5;
+        }
+
+        /* ---------- summary tiles ---------- */
+        .tiles {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+            gap: 16px;
+            margin-bottom: 22px;
+        }
+        .tile {
+            background: #fff;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            box-shadow: 0 1px 3px rgba(16,24,40,.05);
+            padding: 18px 20px;
+        }
+        .tile .value {
+            font-size: 2rem;
+            font-weight: 700;
+            line-height: 1.1;
+            color: var(--blue);
+        }
+        .tile.warn .value { color: #b26a00; }
+        .tile .label {
+            margin-top: 4px;
+            font-size: .8rem;
+            font-weight: 600;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: .4px;
+        }
+
+        .showing {
+            font-size: 1.05rem;
+            font-weight: 600;
+            color: var(--ink);
+            margin: 0 0 16px 2px;
+        }
+        .showing .days {
+            font-weight: 600;
+            color: var(--muted);
+            font-size: .9rem;
+            margin-left: 6px;
+        }
+
+        .warning {
+            display: none;
+            padding: 14px 18px;
+            background: #fff8e6;
+            border: 1px solid #edc65b;
+            border-radius: 8px;
+            color: #7a5c00;
+            font-size: .92rem;
+            margin-bottom: 22px;
+        }
+
+        /* ---------- table ---------- */
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: .93rem; }
+        thead th {
+            background: #f6f9fc;
+            color: var(--muted);
+            font-size: .78rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: .5px;
+            text-align: left;
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--line);
+            white-space: nowrap;
+        }
+        thead th.sno { width: 56px; }
+        tbody td {
+            padding: 12px 16px;
+            border-bottom: 1px solid #f0f3f7;
+            white-space: nowrap;
+        }
+        tbody td.sno { color: var(--muted); font-weight: 600; }
+        tbody tr:last-child td { border-bottom: none; }
+        tbody tr:hover { background: #f8fbff; }
+        td.bed { font-weight: 600; }
+        td.called-from-cell { text-align: center; }
+        tr.highlight { background: #fdeeee; }
+        tr.highlight:hover { background: #fbe4e4; }
+        tr.pending { background: #fff8e6; font-weight: 600; }
+        tr.pending:hover { background: #fdf2d8; }
+        .pill {
+            display: inline-block;
+            padding: 2px 10px;
+            border-radius: 20px;
+            font-size: .78rem;
+            font-weight: 600;
+            background: #eef4fa;
+            color: var(--blue);
+        }
+        .pill.late { background: #fbe4e4; color: #a53535; }
+        .pill.none { background: #fdf2d8; color: #8a6100; }
+        .empty-row td {
+            text-align: center;
+            color: var(--muted);
+            padding: 44px 16px;
+            white-space: normal;
+        }
+
+        /* ---------- called-from cell (icon + text) ---------- */
+        .called-from {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .called-from img {
+            width: 30px;
+            height: 30px;
+            object-fit: contain;
+            border-radius: 4px;
+            flex: none;
+            background: #f6f9fc;
+        }
+
+        /* ---------- restarts ---------- */
+        .restart-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 14px;
+            background: #f6f9fc;
+            border-radius: 7px;
+            margin-bottom: 8px;
+            font-size: .9rem;
+        }
+        .restart-item:last-child { margin-bottom: 0; }
+        .restart-icon { color: var(--blue); font-size: 1.1rem; }
+
+        .actions { text-align: right; }
+
+        /* ---------- pagination ---------- */
+        .pagination {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+            padding: 16px 20px;
+        }
+        .pagination .pg-info {
+            font-size: .85rem;
+            color: var(--muted);
+            margin-right: 8px;
+        }
+        .pagination button {
+            min-width: 34px;
+            padding: 6px 10px;
+            border: 1px solid #c9d2dd;
+            background: #fff;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: .85rem;
+            color: var(--ink);
+        }
+        .pagination button:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); }
+        .pagination button.active {
+            background: var(--blue);
+            color: #fff;
+            border-color: var(--blue);
+        }
+        .pagination button:disabled { opacity: .4; cursor: not-allowed; }
+        .pagination .pg-ellipsis {
+            padding: 6px 4px;
+            color: var(--muted);
+            font-size: .85rem;
+        }
+
+        @media (max-width: 620px) {
+            .picker { flex-direction: column; align-items: stretch; }
+            .field input[type="date"],
+            .field input[type="text"],
+            .field select { width: 100%; }
+            button.primary, button.ghost { width: 100%; }
+            .actions { text-align: stretch; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="topbar"><h1 id="title">Report Dashboard</h1></div>
+
+    <div class="page">
+
+        <!-- date range selection -->
+        <div class="card">
+            <div class="card-body">
+                <div class="picker">
+                    <div class="field">
+                        <label for="startDate">From date</label>
+                        <input type="date" id="startDate">
+                    </div>
+                    <div class="field">
+                        <label for="endDate">To date</label>
+                        <input type="date" id="endDate">
+                    </div>
+                    <button class="primary" id="fetchLogs">Show Report</button>
+                </div>
+                <div class="quick-ranges">
+                    <button type="button" data-range="today">Today</button>
+                    <button type="button" data-range="yesterday">Yesterday</button>
+                    <button type="button" data-range="7">Last 7 Days</button>
+                    <button type="button" data-range="30">Last 30 Days</button>
+                    <button type="button" data-range="month">This Month</button>
+                </div>
+                <div class="range-note" id="rangeNote"></div>
+            </div>
+        </div>
+
+        <div class="warning" id="warningBox"></div>
+
+        <div class="showing" id="showingLabel"></div>
+
+        <!-- overall totals for the selected range -->
+        <div class="tiles">
+            <div class="tile"><div class="value" id="statTotal">0</div><div class="label">Total Calls</div></div>
+            <div class="tile warn"><div class="value" id="statPending">0</div><div class="label">Never Reset</div></div>
+        </div>
+
+        <!-- filters -->
+        <div class="card">
+            <div class="card-head">Filters</div>
+            <div class="card-body">
+                <div class="picker">
+                    <div class="field">
+                        <label for="filterBed">Bed no.</label>
+                        <select id="filterBed">
+                            <option value="">All Beds</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="filterRoom">Room/Ward</label>
+                        <select id="filterRoom">
+                            <option value="__ALL__">All</option>
+                            <option value="">All Rooms</option>
+                            <option value="__NIL__">Nil (Room not assigned)</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="filterType">Call type</label>
+                        <select id="filterType">
+                            <option value="all">All</option>
+                            <option value="call">Nurse</option>
+                            <option value="extra1">Toilet</option>
+                            <option value="extra2">Housekeeping</option>
+                            <option value="extra3">Pantry</option>
+                            <option value="emergency">Emergency</option>
+                        </select>
+                    </div>
+                    <button class="ghost" id="clearFilters">Clear Filters</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- per call-type breakdown for the selected range -->
+        <div class="tiles" id="typeTiles">
+            <div class="tile"><div class="value" id="statNurse">0</div><div class="label" id="lblNurse">Nurse Calls</div></div>
+            <div class="tile"><div class="value" id="statToilet">0</div><div class="label" id="lblToilet">Toilet Calls</div></div>
+            <div class="tile"><div class="value" id="statHousekeeping">0</div><div class="label" id="lblHousekeeping">Housekeeping Calls</div></div>
+            <div class="tile"><div class="value" id="statPantry">0</div><div class="label" id="lblPantry">Pantry Calls</div></div>
+        </div>
+
+        <!-- calls -->
+        <div class="card">
+            <div class="card-head">Call Details</div>
+            <div class="table-wrap">
+                <table id="logTable">
+                    <thead>
+                        <tr>
+                            <th class="sno">S.No</th>
+                            <th>Bed</th>
+                            <th>Room/Ward</th>
+                            <th>Called From</th>
+                            <th>Call Type</th>
+                            <th>Date</th>
+                            <th>Called</th>
+                            <th>Reset</th>
+                            <th>Emergency</th>
+                            <th>Waiting Time</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+            <div class="pagination" id="pagination"></div>
+        </div>
+
+        <!-- restarts -->
+        <div class="card">
+            <div class="card-head">System Restarts</div>
+            <div class="card-body"><div id="restartList"></div></div>
+        </div>
+
+        <div class="actions">
+            <button class="ghost" id="downloadCsv">Download as CSV</button>
+        </div>
+    </div>
+
+    <script>
+        $(document).ready(function () {
+
+            // The selectable range comes from the server (GET /report/window).
+            // It's a rolling window: every day the oldest day drops off and
+            // today is added, so this always covers the last ~periodDays
+            // days - it never collapses back to a single day.
+            let oldest = moment().startOf('day');
+            let newest = moment().startOf('day');
+
+            // The report is fetched for a DATE RANGE (From .. To). Picking the
+            // same date in both boxes gives exactly the old single-day report,
+            // so nothing that relied on one-day reports is lost.
+            let selectedStart = newest.format('YYYY-MM-DD');
+            let selectedEnd   = newest.format('YYYY-MM-DD');
+
+            const INITIATING_TYPES = ['call', 'extra1', 'extra2', 'extra3', 'extra4'];
+            const CALL_EVENT_TYPES = INITIATING_TYPES.concat(['reset', 'emergency']);
+
+            // Sentinel value for the Room/Ward filter's "Nil" option - picked
+            // so it can never collide with a real room/ward name typed in
+            // Settings > Beds.
+            const NIL_ROOM = '__NIL__';
+            const ALL_ROOM_DATA = '__ALL__';
+
+            let waitTargetMinutes = 5;   // overwritten from /options
+
+            // Bed configuration (per-bed icon overrides live here, keyed by
+            // device id) and global options (fallback icons live here).
+            // Both are fetched once and cached; the report re-reads the
+            // cached copies for every row instead of re-fetching per row.
+            window.reportOptions = window.reportOptions || {};
+            window.bedsList = window.bedsList || [];
+            let lastLogs = [];   // cached so the table can be redrawn once /beds arrives
+
+            // ---- pagination + filter state --------------------------------
+            const PAGE_SIZE = 15;
+            let currentPage = 1;
+            let filterState = { bed: '', room: ALL_ROOM_DATA, type: 'all' };
+            let currentFilteredSessions = [];   // full filtered set (all pages) - used for CSV export
+
+            function escapeHtml(s) {
+                return String(s === undefined || s === null ? '' : s)
+                    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            }
+
+            function callTypeLabel(type) {
+                const o = window.reportOptions || {};
+                return ({
+                    call:   'Nurse',
+                    extra1: o.extraText1 || 'Toilet',
+                    extra2: o.extraText2 || 'Housekeeping',
+                    extra3: o.extraText3 || 'Pantry',
+                    extra4: o.extraText4 || 'Extra 4'
+                })[type] || type;
+            }
+
+            // Keep the "Call type" filter dropdown's option text in sync
+            // with any custom labels set on the Options tab (extraText1..4).
+            function refreshFilterTypeOptions() {
+                $('#filterType option').each(function () {
+                    const val = $(this).val();
+                    // "all" and "emergency" are not initiating call types,
+                    // so callTypeLabel() doesn't apply to them - leave their
+                    // static option text as-is.
+                    if (val === 'all' || val === 'emergency') return;
+                    $(this).text(callTypeLabel(val));
+                });
+            }
+
+            // Look up a bed's full configuration (including its per-bed icon
+            // fields) by device id. Returns undefined if the bed was since
+            // removed from Settings > Beds but still appears in old logs.
+            function findBedConfig(device) {
+                return (window.bedsList || []).find(b => String(b.device) === String(device));
+            }
+
+            // A bed's Room/Ward name (the "section" field), trimmed. Empty
+            // string when the bed has no room/ward assigned, or when the
+            // bed that made the call has since been removed from
+            // Settings > Beds (findBedConfig() returns undefined).
+            function bedRoom(device) {
+                const cfg = findBedConfig(device);
+                const section = cfg && cfg.section ? String(cfg.section).trim() : '';
+                return section;
+            }
+
+            // Which logo file to show for a given call type on a given bed.
+            // Per-bed choice (set in Settings > Beds > Add/Edit Bed) wins;
+            // falls back to the global icon set on the Options tab; falls
+            // back to nothing (no image shown) if neither is set.
+            function callTypeIcon(type, bedConfig) {
+                const perBedField = {
+                    call:   'nurseIcon',
+                    extra1: 'toiletIcon',
+                    extra2: 'hKeepingIcon',
+                    extra3: 'pantryIcon'
+                }[type];
+
+                if (bedConfig && perBedField && bedConfig[perBedField]) {
+                    return bedConfig[perBedField];
+                }
+
+                const o = window.reportOptions || {};
+                return ({
+                    call:      o.nurseCallIcon,
+                    extra1:    o.extraIcon1,
+                    extra2:    o.extraIcon2,
+                    extra3:    o.extraIcon3,
+                    extra4:    o.nurseCallIcon,   // no dedicated Extra 4 icon setting yet
+                    emergency: o.emergencyIcon
+                })[type] || null;
+            }
+
+            function iconImg(filename) {
+                if (!filename) return '';
+                return '<img src="img/' + escapeHtml(filename) + '" alt="">';
+            }
+
+            const fmtDate = t => moment(t).format('DD/MM/YYYY');
+            const fmtTime = t => moment(t).format('hh:mm A');
+            const fmtFull = t => moment(t).format('DD/MM/YYYY [at] hh:mm A');
+
+            function waitingMinutes(a, b) {
+                return moment(b).diff(moment(a), 'seconds') / 60;
+            }
+            function formatWait(mins) {
+                const total = Math.round(mins * 60);
+                const m = Math.floor(total / 60), s = total % 60;
+                return m === 0 ? s + ' sec' : m + ' min' + (s ? ' ' + s + ' sec' : '');
+            }
+
+            // ---- date handling -------------------------------------------
+            // The browser's min/max only limits the picker arrows; a typed
+            // date can still fall outside, so both ends are snapped back
+            // here. If the two dates are entered the wrong way round they
+            // are swapped rather than rejected - that is what the user
+            // meant, and an error message would just be in the way.
+            function clampRange() {
+                let s = moment($('#startDate').val(), 'YYYY-MM-DD', true);
+                let e = moment($('#endDate').val(),   'YYYY-MM-DD', true);
+
+                if (!s.isValid()) s = newest.clone();
+                if (!e.isValid()) e = newest.clone();
+
+                if (s.isBefore(oldest, 'day')) s = oldest.clone();
+                if (s.isAfter(newest, 'day'))  s = newest.clone();
+                if (e.isBefore(oldest, 'day')) e = oldest.clone();
+                if (e.isAfter(newest, 'day'))  e = newest.clone();
+
+                if (e.isBefore(s, 'day')) { const t = s; s = e; e = t; }   // entered backwards
+
+                selectedStart = s.format('YYYY-MM-DD');
+                selectedEnd   = e.format('YYYY-MM-DD');
+                $('#startDate').val(selectedStart);
+                $('#endDate').val(selectedEnd);
+            }
+
+            // Sets both boxes at once. Used by the quick-range buttons.
+            function setRange(startMoment, endMoment) {
+                $('#startDate').val(startMoment.format('YYYY-MM-DD'));
+                $('#endDate').val(endMoment.format('YYYY-MM-DD'));
+                clampRange();
+            }
+
+            function applyWindow(w) {
+                oldest = moment(w.start, 'YYYY-MM-DD').startOf('day');
+                newest = moment(w.end, 'YYYY-MM-DD').startOf('day');
+
+                const curS = moment(selectedStart, 'YYYY-MM-DD');
+                const curE = moment(selectedEnd, 'YYYY-MM-DD');
+                if (!curS.isValid() || curS.isBefore(oldest, 'day') || curS.isAfter(newest, 'day')) {
+                    selectedStart = newest.format('YYYY-MM-DD');
+                }
+                if (!curE.isValid() || curE.isBefore(oldest, 'day') || curE.isAfter(newest, 'day')) {
+                    selectedEnd = newest.format('YYYY-MM-DD');
+                }
+
+                $('#startDate, #endDate')
+                    .attr('min', oldest.format('YYYY-MM-DD'))
+                    .attr('max', newest.format('YYYY-MM-DD'));
+                $('#startDate').val(selectedStart);
+                $('#endDate').val(selectedEnd);
+
+                let note = 'Dates available: ' + oldest.format('DD/MM/YYYY') +
+                           ' to ' + newest.format('DD/MM/YYYY') + '.';
+                if (w.periodDays) {
+                    note += ' Showing a rolling ' + w.periodDays +
+                            '-day window — it moves forward by one day each day.';
+                }
+                note += ' Pick the same date in both boxes for a single day. ' +
+                        'A very wide range holding a lot of data may be refused — ' +
+                        'choose a shorter period if that happens.';
+                $('#rangeNote').text(note);
+            }
+
+            // Human-readable description of what is currently on screen.
+            function describeRange() {
+                const s = moment(selectedStart, 'YYYY-MM-DD');
+                const e = moment(selectedEnd, 'YYYY-MM-DD');
+                if (s.isSame(e, 'day')) {
+                    return s.format('dddd, D MMMM YYYY');
+                }
+                const days = e.diff(s, 'days') + 1;
+                return s.format('D MMM YYYY') + ' — ' + e.format('D MMM YYYY') +
+                       '<span class="days">(' + days + ' days)</span>';
+            }
+
+            // ---- grouping -------------------------------------------------
+            // Each session now carries the originating device id (not just
+            // the bed/unit name) so populateTable() can look up that bed's
+            // per-bed icon configuration. events[0] is always the
+            // initiating call (nurse/toilet/housekeeping/pantry/extra4).
+            //
+            // With a multi-day range the log lines arrive oldest file first
+            // and are sorted by time per device below, so a call raised just
+            // before midnight and reset just after it is still paired up
+            // correctly into one session.
+            function groupSessions(logs) {
+                const byDevice = {};
+                logs.forEach(log => {
+                    if (typeof log.msg !== 'string' || !log.msg.startsWith('{')) return;
+                    let ev;
+                    try { ev = JSON.parse(log.msg); } catch (e) { return; }
+                    if (!ev || !CALL_EVENT_TYPES.includes(ev.type) || ev.device === undefined) return;
+                    (byDevice[ev.device] = byDevice[ev.device] || [])
+                        .push({ type: ev.type, time: log.time, bed: ev.bed,
+                                // "unit" is the specific place that called -
+                                // the bed's Toilet / House Keeping / Pantry
+                                // name. Older log lines do not have it, so it
+                                // falls back to the bed name.
+                                unit: ev.unit || ev.bed });
+                });
+
+                const out = [];
+                Object.entries(byDevice).forEach(([device, events]) => {
+                    events.sort((a, b) => new Date(a.time) - new Date(b.time));
+                    let cur = null;
+                    events.forEach(ev => {
+                        if (INITIATING_TYPES.includes(ev.type)) {
+                            if (cur) out.push(cur);
+                            cur = { device, bed: ev.bed, unit: ev.unit || ev.bed, events: [ev] };
+                        } else if (cur) {
+                            cur.events.push(ev);
+                            if (ev.type === 'reset') { out.push(cur); cur = null; }
+                        }
+                    });
+                    if (cur) out.push(cur);
+                });
+                out.sort((a, b) => new Date(b.events[0].time) - new Date(a.events[0].time));
+                return out;
+            }
+
+            function createRestartTimeline(logs) {
+                const restarts = logs.filter(l => l.msg === 'restart');
+                const list = $('#restartList').empty();
+                if (!restarts.length) {
+                    list.html('<div class="restart-item"><span>No restarts in this period.</span></div>');
+                    return;
+                }
+                // Newest first, so a long range does not bury today's
+                // restarts under three months of older ones.
+                restarts.slice().sort((a, b) => new Date(b.time) - new Date(a.time))
+                    .forEach(r => {
+                        list.append('<div class="restart-item"><span class="restart-icon">&#8635;</span>' +
+                                    '<span>' + escapeHtml(fmtFull(r.time)) + '</span></div>');
+                    });
+            }
+
+            // ---- filtering, counts, pagination -----------------------------
+            // Type-breakdown tiles always reflect the whole selected period,
+            // regardless of the current bed/room/type filter, so the counts
+            // stay a stable reference point while the table below is narrowed.
+            function computeTypeCounts(sessions) {
+                const counts = { call: 0, extra1: 0, extra2: 0, extra3: 0, extra4: 0 };
+                sessions.forEach(s => {
+                    const t = s.events[0].type;
+                    if (counts.hasOwnProperty(t)) counts[t]++;
+                });
+                return counts;
+            }
+
+            function renderTypeTiles(sessions) {
+                const counts = computeTypeCounts(sessions);
+                $('#statNurse').text(counts.call);
+                $('#statToilet').text(counts.extra1);
+                $('#statHousekeeping').text(counts.extra2);
+                $('#statPantry').text(counts.extra3);
+                $('#lblNurse').text(callTypeLabel('call') + ' Calls');
+                $('#lblToilet').text(callTypeLabel('extra1') + ' Calls');
+                $('#lblHousekeeping').text(callTypeLabel('extra2') + ' Calls');
+                $('#lblPantry').text(callTypeLabel('extra3') + ' Calls');
+            }
+
+            // Narrows window.bedsList down to whatever the Room/Ward filter
+            // currently allows, so the Bed no. dropdown only ever offers
+            // beds that make sense for the selected room:
+            //   - "All": every configured bed, including Nil/unassigned.
+            //   - "All Rooms": every bed that has a Room/Ward assigned.
+            //   - a specific room: only beds in that room.
+            //   - "Nil": only beds with no room/ward assigned.
+            function bedsMatchingRoomFilter() {
+                const roomQ = filterState.room;
+                const beds = window.bedsList || [];
+
+                if (roomQ === ALL_ROOM_DATA) {
+                    // "All" includes both beds with assigned rooms and Nil/unassigned beds.
+                    return beds;
+                }
+                if (roomQ === NIL_ROOM) {
+                    return beds.filter(b => !(b.section && String(b.section).trim() !== ''));
+                }
+                if (roomQ) {
+                    return beds.filter(b => String(b.section || '').trim() === roomQ);
+                }
+
+                // "All Rooms" includes every bed that has a Room/Ward assigned.
+                return beds.filter(b => b.section && String(b.section).trim() !== '');
+            }
+
+            // Keeps the "Bed no." dropdown in sync with the configured beds
+            // (window.bedsList, from GET /beds) AND with whichever Room/Ward
+            // is currently selected - preserves the current bed selection if
+            // it's still valid for that room, otherwise falls back to
+            // "All Beds". With "All Rooms" selected the dropdown contains all
+            // beds that have a room assigned. Call this whenever
+            // bedsList changes OR whenever the Room/Ward filter changes.
+            function refreshBedFilterOptions() {
+                const sel = $('#filterBed');
+                const current = filterState.bed;
+
+                const rooms = Array.from(new Set(
+                    bedsMatchingRoomFilter()
+                        .map(b => b.room)
+                        .filter(r => r !== undefined && r !== null && r !== '')
+                )).sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
+
+                sel.empty().append('<option value="">All Beds</option>');
+                rooms.forEach(r => {
+                    sel.append($('<option>').val(r).text(r));
+                });
+
+                if (current && rooms.includes(current)) {
+                    sel.val(current);
+                } else {
+                    filterState.bed = '';
+                    sel.val('');
+                }
+            }
+
+            // Keeps the "Room/Ward" dropdown in sync with the configured
+            // beds' section field. "Nil" always stays as an option (it
+            // means "beds with no room/ward assigned", not a room name) and
+            // is listed right after "All Rooms" regardless of how many real
+            // rooms exist.
+            function refreshRoomFilterOptions() {
+                const sel = $('#filterRoom');
+                const current = filterState.room;
+
+                const wards = Array.from(new Set(
+                    (window.bedsList || [])
+                        .map(b => (b.section || '').toString().trim())
+                        .filter(r => r !== '')
+                )).sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
+
+                sel.empty()
+                    .append('<option value="' + ALL_ROOM_DATA + '">All</option>')
+                    .append('<option value="">All Rooms</option>')
+                    .append('<option value="' + NIL_ROOM + '">Nil (Room not assigned)</option>');
+                wards.forEach(w => {
+                    sel.append($('<option>').val(w).text(w));
+                });
+
+                if (current === ALL_ROOM_DATA || current === NIL_ROOM || current === '' || (current && wards.includes(current))) {
+                    sel.val(current);
+                } else {
+                    filterState.room = ALL_ROOM_DATA;
+                    sel.val(ALL_ROOM_DATA);
+                }
+            }
+
+            function applyFilters(sessions) {
+                const bedQ = filterState.bed;
+                const roomQ = filterState.room;
+                return sessions.filter(s => {
+                    if (filterState.type === 'emergency') {
+                        // Emergency is never the initiating call - it's a
+                        // follow-on escalation event, so this checks for its
+                        // presence anywhere in the session instead of
+                        // matching events[0].type like the other types do.
+                        if (!s.events.some(e => e.type === 'emergency')) return false;
+                    } else if (filterState.type !== 'all' && s.events[0].type !== filterState.type) {
+                        return false;
+                    }
+                    if (bedQ && String(s.bed) !== bedQ) return false;
+
+                    const room = bedRoom(s.device);
+                    if (roomQ === ALL_ROOM_DATA) {
+                        // "All" includes both assigned and unassigned rooms.
+                    } else if (roomQ === NIL_ROOM) {
+                        if (room !== '') return false;       // has a room assigned - not Nil
+                    } else if (roomQ) {
+                        if (room !== roomQ) return false;
+                    } else {
+                        // "All Rooms" - only beds with a room/ward assigned.
+                        if (room === '') return false;
+                    }
+                    return true;
+                });
+            }
+
+            function computeStats(sessions) {
+                let pending = 0;
+                sessions.forEach(s => { if (!s.events.find(e => e.type === 'reset')) pending++; });
+                return { total: sessions.length, pending };
+            }
+
+            function renderPagination(totalPages) {
+                const wrap = $('#pagination').empty();
+                if (totalPages <= 1) return;
+                wrap.append('<span class="pg-info">Page ' + currentPage + ' of ' + totalPages + '</span>');
+
+                $('<button>&laquo; Prev</button>')
+                    .prop('disabled', currentPage === 1)
+                    .on('click', function () { currentPage--; renderReport(); })
+                    .appendTo(wrap);
+
+                // Compact windowed page list: always show page 1 and the
+                // last page, plus a small window around the current page,
+                // collapsing any gap into "...". Keeps the control a
+                // constant width instead of one button per page (e.g. 32).
+                const windowSize = 1;
+                const pages = [];
+                for (let p = 1; p <= totalPages; p++) {
+                    if (p === 1 || p === totalPages ||
+                        (p >= currentPage - windowSize && p <= currentPage + windowSize)) {
+                        pages.push(p);
+                    }
+                }
+
+                let prevPage = 0;
+                pages.forEach(p => {
+                    if (p - prevPage > 1) {
+                        $('<span class="pg-ellipsis">&hellip;</span>').appendTo(wrap);
+                    }
+                    $('<button>' + p + '</button>')
+                        .toggleClass('active', p === currentPage)
+                        .on('click', function () { currentPage = p; renderReport(); })
+                        .appendTo(wrap);
+                    prevPage = p;
+                });
+
+                $('<button>Next &raquo;</button>')
+                    .prop('disabled', currentPage === totalPages)
+                    .on('click', function () { currentPage++; renderReport(); })
+                    .appendTo(wrap);
+            }
+
+            function populateTable(sessions, startIndex) {
+                const body = $('#logTable tbody').empty();
+
+                if (!sessions.length) {
+                    body.append('<tr class="empty-row"><td colspan="10">No calls match the current filters.</td></tr>');
+                    return;
+                }
+
+                sessions.forEach((s, i) => {
+                    const call = s.events[0];
+                    const reset = s.events.find(e => e.type === 'reset');
+                    const emerg = s.events.find(e => e.type === 'emergency');
+
+                    const bedConfig = findBedConfig(s.device);
+                    const icon = callTypeIcon(call.type, bedConfig);
+                    // Icon only - no unit/bed text. If no icon is configured
+                    // (neither per-bed nor the global Options-tab default),
+                    // fall back to the plain text so the cell isn't blank.
+                    const calledFromCell = icon
+                        ? '<span class="called-from">' + iconImg(icon) + '</span>'
+                        : escapeHtml(s.unit || s.bed);
+
+                    const room = bedConfig && bedConfig.section && String(bedConfig.section).trim() !== ''
+                        ? bedConfig.section
+                        : '—';
+
+                    let waitCell, rowClass;
+                    if (reset) {
+                        const mins = waitingMinutes(call.time, reset.time);
+                        const late = mins > waitTargetMinutes;
+                        rowClass = late ? 'highlight' : '';
+                        waitCell = '<span class="pill' + (late ? ' late' : '') + '">' +
+                                   escapeHtml(formatWait(mins)) + '</span>';
+                    } else {
+                        // A call nobody ever cleared - the most important row
+                        // in the report, so it is never hidden.
+                        rowClass = 'pending';
+                        waitCell = '<span class="pill none">NOT RESET</span>';
+                    }
+
+                    body.append(
+                        '<tr class="' + rowClass + '">' +
+                        '<td class="sno">' + (startIndex + i + 1) + '</td>' +
+                        '<td class="bed">' + escapeHtml(s.bed) + '</td>' +
+                        '<td>' + escapeHtml(room) + '</td>' +
+                        '<td class="called-from-cell">' + calledFromCell + '</td>' +
+                        '<td>' + escapeHtml(callTypeLabel(call.type)) + '</td>' +
+                        '<td>' + escapeHtml(fmtDate(call.time)) + '</td>' +
+                        '<td>' + escapeHtml(fmtTime(call.time)) + '</td>' +
+                        '<td>' + (reset ? escapeHtml(fmtTime(reset.time)) : '&mdash;') + '</td>' +
+                        '<td>' + (emerg ? escapeHtml(fmtTime(emerg.time)) : '&mdash;') + '</td>' +
+                        '<td>' + waitCell + '</td>' +
+                        '</tr>');
+                });
+            }
+
+            // Single entry point that recomputes everything downstream of
+            // lastLogs / filterState / currentPage: type tiles (whole
+            // period), the filtered+paginated table, the pagination
+            // controls, and the total/never-reset tiles.
+            function renderReport() {
+                const sessions = groupSessions(lastLogs);
+                renderTypeTiles(sessions);
+
+                // "Total Calls" always reflects the whole selected period,
+                // regardless of filters - it's a fixed reference point, not
+                // a filtered count.
+                $('#statTotal').text(sessions.length);
+
+                const filtered = applyFilters(sessions);
+                currentFilteredSessions = filtered;
+
+                const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+                if (currentPage > totalPages) currentPage = totalPages;
+                if (currentPage < 1) currentPage = 1;
+
+                const startIdx = (currentPage - 1) * PAGE_SIZE;
+                populateTable(filtered.slice(startIdx, startIdx + PAGE_SIZE), startIdx);
+                renderPagination(totalPages);
+
+                // Everything else below (Never Reset tile, the table, and
+                // pagination) reflects the current filter selection.
+                const stats = computeStats(filtered);
+                $('#statPending').text(stats.pending);
+            }
+
+            // ---- fetch ----------------------------------------------------
+            function fetchLogs() {
+                clampRange();
+                $('#showingLabel').html(describeRange());
+                $('#warningBox').hide().text('');
+
+                const btn = $('#fetchLogs').prop('disabled', true).text('Loading…');
+                $('.quick-ranges button').prop('disabled', true);
+
+                $.getJSON('logs?startDate=' + encodeURIComponent(selectedStart) +
+                          '&endDate=' + encodeURIComponent(selectedEnd))
+                    .done(function (logs) {
+                        lastLogs = logs;
+                        currentPage = 1;
+                        createRestartTimeline(logs);
+                        renderReport();
+                    })
+                    .fail(function (xhr) {
+                        let msg = 'Could not load the report. Please try again.';
+                        if (xhr.status === 413 && xhr.responseJSON && xhr.responseJSON.error) {
+                            msg = xhr.responseJSON.error;   // server refused, did not crash
+                        }
+                        $('#warningBox').text(msg).show();
+                        $('#logTable tbody').html(
+                            '<tr class="empty-row"><td colspan="10">Nothing loaded.</td></tr>');
+                        $('#pagination').empty();
+                        $('#statTotal').text('—');
+                        $('#statPending').text('—');
+                        $('#statNurse, #statToilet, #statHousekeeping, #statPantry').text('—');
+                        $('#restartList').empty();
+                        lastLogs = [];
+                        currentFilteredSessions = [];
+                    })
+                    .always(function () {
+                        btn.prop('disabled', false).text('Show Report');
+                        $('.quick-ranges button').prop('disabled', false);
+                    });
+            }
+
+            // ---- csv ------------------------------------------------------
+            // Exports the FULL filtered result set (every page, not just the
+            // one currently on screen), including the S.No column, so the
+            // download always matches what the filters say it should.
+            function csvCell(v) {
+                const s = String(v === undefined || v === null ? '' : v);
+                return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+            }
+
+            function downloadCSV() {
+                if (!currentFilteredSessions.length) {
+                    alert('There are no calls matching the current filters to download.');
+                    return;
+                }
+
+                let csv = 'S.No,Bed,Room/Ward,Called From,Call Type,Date,Called,Reset,Emergency,Waiting Time\n';
+                currentFilteredSessions.forEach((s, i) => {
+                    const call = s.events[0];
+                    const reset = s.events.find(e => e.type === 'reset');
+                    const emerg = s.events.find(e => e.type === 'emergency');
+                    const waitText = reset ? formatWait(waitingMinutes(call.time, reset.time)) : 'NOT RESET';
+                    const room = bedRoom(s.device) || 'Not assigned';
+
+                    const row = [
+                        i + 1,
+                        s.bed,
+                        room,
+                        s.unit || s.bed,
+                        callTypeLabel(call.type),
+                        fmtDate(call.time),
+                        fmtTime(call.time),
+                        reset ? fmtTime(reset.time) : '',
+                        emerg ? fmtTime(emerg.time) : '',
+                        waitText
+                    ];
+                    csv += row.map(csvCell).join(',') + '\n';
+                });
+
+                // File name carries the whole range, so several downloads
+                // can sit in one folder without overwriting each other.
+                const name = (selectedStart === selectedEnd)
+                    ? 'call_report_' + selectedStart + '.csv'
+                    : 'call_report_' + selectedStart + '_to_' + selectedEnd + '.csv';
+
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const link = document.createElement('a');
+                const url = URL.createObjectURL(blob);
+                link.setAttribute('href', url);
+                link.setAttribute('download', name);
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+            }
+
+            // ---- wiring ---------------------------------------------------
+            $('#fetchLogs').click(fetchLogs);
+            $('#downloadCsv').click(downloadCSV);
+
+            // Changing either box reloads straight away. clampRange() inside
+            // fetchLogs() keeps the pair valid, so picking a "To" date that
+            // is before the "From" date simply swaps them.
+            $('#startDate, #endDate').on('change', fetchLogs);
+
+            $('.quick-ranges').on('click', 'button', function () {
+                const r = $(this).data('range');
+                if (r === 'today') {
+                    setRange(newest, newest);
+                } else if (r === 'yesterday') {
+                    const y = newest.clone().subtract(1, 'day');
+                    setRange(y, y);
+                } else if (r === 'month') {
+                    setRange(newest.clone().startOf('month'), newest);
+                } else {
+                    const days = parseInt(r, 10) || 7;
+                    setRange(newest.clone().subtract(days - 1, 'day'), newest);
+                }
+                fetchLogs();
+            });
+
+            $('#filterBed').on('change', function () {
+                filterState.bed = $(this).val();
+                currentPage = 1;
+                renderReport();
+            });
+            $('#filterRoom').on('change', function () {
+                filterState.room = $(this).val();
+                refreshBedFilterOptions();   // Bed no. list narrows to this room
+                currentPage = 1;
+                renderReport();
+            });
+            $('#filterType').on('change', function () {
+                filterState.type = $(this).val();
+                currentPage = 1;
+                renderReport();
+            });
+            $('#clearFilters').on('click', function () {
+                filterState = { bed: '', room: ALL_ROOM_DATA, type: 'all' };
+                $('#filterRoom').val(ALL_ROOM_DATA);
+                refreshBedFilterOptions();   // back to the full, unfiltered bed list
+                $('#filterType').val('all');
+                currentPage = 1;
+                renderReport();
+            });
+
+            $.getJSON('options')
+                .done(function (o) {
+                    window.reportOptions = o || {};
+                    if (o && o.title) $('#title').text('Report Dashboard — ' + o.title);
+                    const d = parseInt(o && o.delayTime, 10);
+                    if (!isNaN(d) && d > 0) waitTargetMinutes = d;
+                    refreshFilterTypeOptions();
+                    if (lastLogs.length) renderReport();
+                })
+                .fail(function () { window.reportOptions = {}; });
+
+            // Bed list (includes each bed's per-bed icon overrides and its
+            // Room/Ward assignment, if set in Settings > Beds). Re-render
+            // the currently visible table once it lands, in case it arrives
+            // after the first fetchLogs() call already drew rows without
+            // icons/rooms.
+            $.getJSON('beds')
+                .done(function (b) {
+                    window.bedsList = b || [];
+                    refreshBedFilterOptions();
+                    refreshRoomFilterOptions();
+                    // /beds and /logs race independently; if logs already
+                    // rendered without icons (bed list arrived late),
+                    // redraw from the cached response - no extra network call.
+                    if (lastLogs.length) renderReport();
+                })
+                .fail(function () { window.bedsList = []; });
+
+            $.getJSON('report/window')
+                .done(function (w) { applyWindow(w); fetchLogs(); })
+                .fail(function () {
+                    applyWindow({ start: moment().format('YYYY-MM-DD'),
+                                  end:   moment().format('YYYY-MM-DD') });
+                    fetchLogs();
+                });
+        });
+    </script>
+</body>
+</html>

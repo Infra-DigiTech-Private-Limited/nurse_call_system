@@ -1,0 +1,1107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Bed Calling Unit <%= device%></title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --bg-top: #eef4fb;
+            --bg-bottom: #dfeaf7;
+            --ink: #16232f;
+            --ink-muted: #64758a;
+            --card: #ffffff;
+            --hairline: #dfe7f1;
+            --brand: #2f6fed;
+            --brand-deep: #1c3fa6;
+            --brand-light: #e8f0fe;
+
+            --nurse: #e0504f;
+            --toilet: #1fa971;
+            --house: #8b5cf6;
+            --pantry: #e0902e;
+            --emergency: #2f6fed;
+        }
+
+        html, body {
+            height: 100%;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background: linear-gradient(160deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+            color: var(--ink);
+            overflow-y: auto;
+        }
+
+        .nurse-unit {
+            background: var(--card);
+            border: 1px solid var(--hairline);
+            border-radius: clamp(18px, 3vw, 28px);
+            box-shadow: 0 24px 54px rgba(28, 63, 166, 0.14);
+            width: 100%;
+            max-width: 480px;
+            padding: clamp(14px, 3vh, 28px) clamp(18px, 4vw, 32px) clamp(12px, 2.5vh, 20px);
+            position: relative;
+        }
+
+        .nurse-unit::before {
+            content: "";
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            height: 6px;
+            background: linear-gradient(90deg, var(--brand) 0%, var(--brand-deep) 100%);
+            box-shadow: 0 0 16px rgba(47, 111, 237, 0.5);
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: clamp(10px, 2.5vh, 18px);
+            padding: clamp(8px, 2vh, 12px) 0;
+            border-top: 1.5px solid var(--brand);
+            border-bottom: 1.5px solid var(--brand);
+        }
+
+        .logo {
+            font-size: clamp(12px, 2.6vw, 15px);
+            font-weight: 700;
+            color: var(--brand);
+            letter-spacing: 1.6px;
+            margin-bottom: 4px;
+            text-transform: uppercase;
+        }
+        .sub-logo {
+            font-size: clamp(10px, 2vw, 12px);
+            font-weight: 600;
+            color: var(--ink-muted);
+            letter-spacing: 1.2px;
+            text-transform: uppercase;
+        }
+
+        .bed-info {
+            margin-top: clamp(8px, 2vh, 14px);
+            margin-bottom: 4px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .bed-number {
+            font-size: clamp(28px, 6vw, 46px);
+            font-weight: 700;
+            color: var(--ink);
+            line-height: 1;
+            letter-spacing: -1px;
+            min-height: 1px;          /* keeps the layout steady while empty */
+        }
+
+        /* Hidden by default now. It is shown ONLY when the bed actually has
+           a Room/Ward configured on the settings page - the old hardcoded
+           "Room 304" made every unit look like it was in room 304. */
+        .room-number {
+            display: none;
+            font-size: clamp(11px, 2vw, 13px);
+            color: var(--brand-deep);
+            background: var(--brand-light);
+            margin-top: 12px;
+            padding: 5px 16px;
+            border-radius: 999px;
+            font-weight: 600;
+            letter-spacing: 0.3px;
+        }
+
+        /* =============================================================
+           REMINDER PANEL
+           Shown when a scheduled reminder is ringing on this bed. It is
+           cleared ONLY by the Reset button below - the display board and
+           the reminders page have no stop control, by design. No
+           color-mix() here: the Pi's Chromium does not support it.
+           ============================================================= */
+        .reminder-box {
+            display: none;
+            margin-top: clamp(10px, 2vh, 16px);
+            padding: 14px 16px;
+            border: 1.5px solid var(--rem-color, #7c3aed);
+            border-left-width: 6px;
+            border-radius: 16px;
+            background: #fbfaff;
+            gap: 14px;
+            align-items: center;
+            animation: remPulse 1.8s ease-in-out infinite;
+        }
+        .reminder-box.active { display: flex; }
+
+        @keyframes remPulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(124, 58, 237, .22); }
+            50%      { box-shadow: 0 0 0 8px rgba(124, 58, 237, .07); }
+        }
+
+        .reminder-box img {
+            width: clamp(48px, 12vw, 62px);
+            height: clamp(48px, 12vw, 62px);
+            object-fit: contain;
+            flex: none;
+            border-radius: 12px;
+            background: #fff;
+            border: 1px solid var(--hairline);
+            padding: 5px;
+        }
+        .reminder-body { min-width: 0; }
+        .reminder-label {
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 1.4px;
+            text-transform: uppercase;
+            color: var(--rem-color, #7c3aed);
+            margin-bottom: 3px;
+        }
+        .reminder-text {
+            font-size: clamp(15px, 3vw, 18px);
+            font-weight: 700;
+            line-height: 1.35;
+            color: var(--ink);
+            overflow-wrap: anywhere;
+        }
+        .reminder-meta {
+            margin-top: 4px;
+            font-size: clamp(11px, 2.2vw, 13px);
+            font-weight: 600;
+            color: var(--ink-muted);
+        }
+
+        .reassurance-zone {
+            min-height: 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            padding: clamp(6px, 1.5vh, 8px) 0 clamp(14px, 3vh, 24px);
+        }
+
+        .animation-container {
+            width: clamp(56px, 10vh, 80px);
+            height: clamp(56px, 10vh, 80px);
+            margin-bottom: clamp(10px, 2.5vh, 20px);
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .breathing-dots {
+            display: flex;
+            gap: 16px;
+        }
+
+        .dot {
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: var(--brand);
+            animation: breathe 3s ease-in-out infinite;
+        }
+
+        .dot:nth-child(2) {
+            animation-delay: 0.3s;
+        }
+
+        .dot:nth-child(3) {
+            animation-delay: 0.6s;
+        }
+
+        @keyframes breathe {
+            0%, 100% {
+                opacity: 0.35;
+                transform: scale(1);
+            }
+            50% {
+                opacity: 1;
+                transform: scale(1.2);
+            }
+        }
+
+        .heart {
+            width: clamp(96px, 18vh, 140px);
+            height: clamp(96px, 18vh, 140px);
+            position: relative;
+            display: none;
+        }
+
+        .heart.active {
+            display: block;
+            animation: heartbeat 1.2s ease-in-out infinite;
+        }
+
+        .heart svg {
+            width: 100%;
+            height: 100%;
+            filter: drop-shadow(0 8px 24px rgba(224, 80, 79, 0.28));
+        }
+
+        @keyframes heartbeat {
+            0%, 100% {
+                transform: scale(1);
+            }
+            10% {
+                transform: scale(1.1);
+            }
+            20% {
+                transform: scale(1);
+            }
+            30% {
+                transform: scale(1.1);
+            }
+            40% {
+                transform: scale(1);
+            }
+        }
+
+        .emergency-container {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .emergency-container.active {
+            display: flex;
+        }
+
+        .heart.emergency {
+            height: clamp(66px, 12vh, 96px);
+            width: clamp(66px, 12vh, 96px);
+            display: block;
+            animation: heartbeat-fast 0.8s ease-in-out infinite;
+        }
+
+        .heart.emergency svg {
+            filter: drop-shadow(0 8px 24px rgba(47, 111, 237, 0.4));
+        }
+
+        @keyframes heartbeat-fast {
+            0%, 100% {
+                transform: scale(1);
+            }
+            15% {
+                transform: scale(1.15);
+            }
+            30% {
+                transform: scale(1);
+            }
+        }
+
+        .ecg-line {
+            width: 100%;
+            height: 48px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .ecg-line svg {
+            position: absolute;
+            width: 200%;
+            height: 100%;
+            animation: ecg-scroll 2s linear infinite;
+        }
+
+        @keyframes ecg-scroll {
+            0% {
+                transform: translateX(0);
+            }
+            100% {
+                transform: translateX(-50%);
+            }
+        }
+
+        .pantry-icon {
+            display: none;
+            position: relative;
+        }
+
+        .pantry-icon.active {
+            display: block;
+        }
+
+        .plate {
+            width: clamp(84px, 16vh, 116px);
+            height: 12px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #f9e2b0 0%, #efc178 100%);
+            position: relative;
+            box-shadow: 0 8px 22px rgba(224, 144, 46, 0.25);
+        }
+
+        .steam {
+            position: absolute;
+            top: -54px;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+
+        .steam-line {
+            width: 4px;
+            height: 26px;
+            background: rgba(100, 117, 138, 0.35);
+            border-radius: 4px;
+            margin: 0 8px;
+            display: inline-block;
+            animation: steam-rise 2s ease-in-out infinite;
+        }
+
+        .steam-line:nth-child(2) {
+            animation-delay: 0.3s;
+        }
+
+        .steam-line:nth-child(3) {
+            animation-delay: 0.6s;
+        }
+
+        @keyframes steam-rise {
+            0% {
+                opacity: 0;
+                transform: translateY(0) scale(1);
+            }
+            50% {
+                opacity: 0.7;
+            }
+            100% {
+                opacity: 0;
+                transform: translateY(-20px) scale(0.8);
+            }
+        }
+
+        .housekeeping-icon {
+            display: none;
+            position: relative;
+            width: clamp(84px, 16vh, 116px);
+            height: clamp(84px, 16vh, 116px);
+        }
+
+        .housekeeping-icon.active {
+            display: block;
+        }
+
+        .sparkle {
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            animation: sparkle 1.5s ease-in-out infinite;
+        }
+
+        .sparkle:nth-child(1) {
+            top: 20%;
+            left: 20%;
+            animation-delay: 0s;
+        }
+
+        .sparkle:nth-child(2) {
+            top: 20%;
+            right: 20%;
+            animation-delay: 0.3s;
+        }
+
+        .sparkle:nth-child(3) {
+            bottom: 20%;
+            left: 30%;
+            animation-delay: 0.6s;
+        }
+
+        .sparkle:nth-child(4) {
+            bottom: 20%;
+            right: 30%;
+            animation-delay: 0.9s;
+        }
+
+        @keyframes sparkle {
+            0%, 100% {
+                opacity: 0;
+                transform: scale(0) rotate(0deg);
+            }
+            50% {
+                opacity: 1;
+                transform: scale(1) rotate(180deg);
+            }
+        }
+
+        .message {
+            text-align: center;
+            max-width: 400px;
+        }
+
+        .message-primary {
+            font-size: clamp(17px, 3.2vw, 23px);
+            font-weight: 600;
+            color: var(--ink);
+            margin-bottom: 8px;
+            line-height: 1.4;
+        }
+
+        .message-secondary {
+            font-size: clamp(13px, 2.4vw, 16px);
+            color: var(--ink-muted);
+            line-height: 1.6;
+        }
+
+        .controls {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: clamp(10px, 2vw, 14px);
+            margin-bottom: clamp(12px, 2.5vh, 20px);
+        }
+
+        .btn {
+            width: 100%;
+            min-height: clamp(76px, 13vh, 100px);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            border: 1.5px solid var(--hairline);
+            background: var(--card);
+            border-radius: 18px;
+            font-size: clamp(13px, 2.2vw, 15px);
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
+            color: var(--ink);
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 2px 10px rgba(28, 63, 166, 0.06);
+        }
+
+        .btn img {
+            width: clamp(28px, 5vw, 34px);
+            height: clamp(28px, 5vw, 34px);
+            object-fit: contain;
+            border-radius: 0;
+        }
+
+        .btn:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 12px 24px rgba(28, 63, 166, 0.14);
+        }
+
+        .btn:active {
+            transform: translateY(-1px);
+        }
+
+        .btn:focus-visible {
+            outline: 3px solid var(--brand);
+            outline-offset: 2px;
+        }
+
+        .btn-nurse {
+            color: var(--nurse);
+            border-color: #f3d3d2;
+            background: linear-gradient(180deg, #ffffff 0%, #fdf3f3 100%);
+        }
+
+        .btn-nurse:hover {
+            background: #fbeceb;
+            border-color: var(--nurse);
+        }
+
+        .btn-pantry {
+            color: var(--pantry);
+        }
+
+        .btn-pantry:hover {
+            background: #fbf1e2;
+            border-color: var(--pantry);
+        }
+
+        .btn-toilet {
+            color: var(--toilet);
+        }
+
+        .btn-toilet:hover {
+            background: #e7f7ef;
+            border-color: var(--toilet);
+        }
+
+        .btn-housekeeping {
+            color: var(--house);
+        }
+
+        .btn-housekeeping:hover {
+            background: #f1edfe;
+            border-color: var(--house);
+        }
+
+        .btn-reset {
+            grid-column: 1 / -1;
+            min-height: 50px;
+            padding: 12px;
+            background: linear-gradient(135deg, var(--brand) 0%, var(--brand-deep) 100%);
+            color: white;
+            border-color: var(--brand-deep);
+            flex-direction: row;
+            letter-spacing: 0.3px;
+            box-shadow: 0 8px 18px rgba(47, 111, 237, 0.3);
+        }
+
+        .btn-reset:hover {
+            background: linear-gradient(135deg, #2860d6 0%, #16307f 100%);
+            border-color: var(--brand-deep);
+            box-shadow: 0 12px 24px rgba(47, 111, 237, 0.38);
+        }
+
+        /* Reset is the only way to stop a reminder, so it draws attention
+           to itself while one is ringing. */
+        .btn-reset.needs-reset {
+            animation: resetPulse 1.5s ease-in-out infinite;
+        }
+        @keyframes resetPulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(47, 111, 237, .45), 0 8px 18px rgba(47, 111, 237, .3); }
+            50%      { box-shadow: 0 0 0 10px rgba(47, 111, 237, .10), 0 8px 18px rgba(47, 111, 237, .3); }
+        }
+
+        .emergency-trigger {
+            text-align: center;
+            padding-top: 24px;
+            border-top: 1px solid var(--hairline);
+        }
+
+        .btn-emergency {
+            background: var(--emergency);
+            color: white;
+            border: none;
+            padding: 16px 32px;
+            border-radius: 12px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .btn-emergency:hover {
+            background: var(--brand-deep);
+            transform: translateY(-2px);
+            box-shadow: 0 8px 16px rgba(47, 111, 237, 0.35);
+        }
+
+        .bottomlogo {
+            width: clamp(56px, 8vw, 76px);
+            opacity: 0.75;
+        }
+
+        .bottomlogoHolder {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            margin-top: clamp(10px, 2vh, 14px);
+            padding-top: clamp(8px, 2vh, 12px);
+            border-top: 1.5px solid var(--brand);
+        }
+
+        @media (max-width: 640px) {
+            .nurse-unit {
+                border-radius: 20px;
+            }
+        }
+
+        @media (max-height: 700px) {
+            .heart { width: clamp(80px, 16vh, 110px); height: clamp(80px, 16vh, 110px); }
+            .animation-container { width: clamp(48px, 8vh, 64px); height: clamp(48px, 8vh, 64px); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .dot, .heart.active, .heart.emergency, .ecg-line svg,
+            .steam-line, .sparkle, .reminder-box, .btn-reset.needs-reset { animation: none !important; }
+        }
+
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+    <div class="nurse-unit">
+        <div class="header">
+            <div class="logo">NURSE CALLING SYSTEM</div>
+            <div class="sub-logo">Mobile Calling Unit</div>
+        </div>
+
+        <!-- Both lines start EMPTY and are filled in by renderPage() from
+             the bed configuration. The old template had "Bed 12" and
+             "Room 304" hardcoded here, so a bed with no Room/Ward set
+             still showed "Room 304" on screen. -->
+        <div class="bed-info">
+            <div class="bed-number"></div>
+            <div class="room-number"></div>
+        </div>
+
+        <!-- Scheduled reminder for this bed (hidden until one fires) -->
+        <div class="reminder-box" id="reminderBox">
+            <img id="reminderImg" src="" alt="">
+            <div class="reminder-body">
+                <div class="reminder-label" id="reminderLabel">Reminder</div>
+                <div class="reminder-text" id="reminderText"></div>
+                <div class="reminder-meta" id="reminderMeta"></div>
+            </div>
+        </div>
+
+        <div class="reassurance-zone">
+            <div class="animation-container">
+                <div class="breathing-dots" id="idleAnimation">
+                    <div class="dot"></div>
+                    <div class="dot"></div>
+                    <div class="dot"></div>
+                </div>
+
+                <div class="heart" id="nurseHeart">
+                    <svg viewBox="0 0 24 24" fill="#e0504f" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+                    </svg>
+                </div>
+
+                <div class="emergency-container" id="emergencyAnimation">
+                    <div class="heart emergency">
+                        <svg viewBox="0 0 24 24" fill="#2f6fed" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+                        </svg>
+                    </div>
+                    <div class="ecg-line">
+                        <svg viewBox="0 0 400 60" xmlns="http://www.w3.org/2000/svg">
+                            <polyline points="0,30 40,30 50,10 60,50 70,30 400,30" stroke="#2f6fed" stroke-width="3" fill="none"/>
+                            <polyline points="0,30 40,30 50,10 60,50 70,30 400,30" stroke="#2f6fed" stroke-width="3" fill="none" transform="translate(200, 0)"/>
+                        </svg>
+                    </div>
+                </div>
+
+                <div class="pantry-icon" id="pantryAnimation">
+                    <div class="steam">
+                        <span class="steam-line"></span>
+                        <span class="steam-line"></span>
+                        <span class="steam-line"></span>
+                    </div>
+                    <div class="plate"></div>
+                </div>
+
+                <div class="housekeeping-icon" id="housekeepingAnimation">
+                    <svg class="sparkle" viewBox="0 0 24 24" fill="#8b5cf6" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M12 0l2.4 7.2L22 12l-7.6 4.8L12 24l-2.4-7.2L2 12l7.6-4.8z"/>
+                    </svg>
+                    <svg class="sparkle" viewBox="0 0 24 24" fill="#8b5cf6" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M12 0l2.4 7.2L22 12l-7.6 4.8L12 24l-2.4-7.2L2 12l7.6-4.8z"/>
+                    </svg>
+                    <svg class="sparkle" viewBox="0 0 24 24" fill="#8b5cf6" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M12 0l2.4 7.2L22 12l-7.6 4.8L12 24l-2.4-7.2L2 12l7.6-4.8z"/>
+                    </svg>
+                    <svg class="sparkle" viewBox="0 0 24 24" fill="#8b5cf6" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M12 0l2.4 7.2L22 12l-7.6 4.8L12 24l-2.4-7.2L2 12l7.6-4.8z"/>
+                    </svg>
+                </div>
+            </div>
+
+            <div class="message">
+                <div class="message-primary" id="messagePrimary"></div>
+                <div class="message-secondary" id="messageSecondary"></div>
+            </div>
+        </div>
+
+        <div class="controls">
+            <button class="btn btn-nurse" onclick="callNurse()">
+                <img src="/img/nurse.png">
+                Call
+            </button>
+            <button class="btn btn-pantry" onclick="callPantry()">
+                <img src="/img/KITCHEN.png">
+                Pantry
+            </button>
+            <button class="btn btn-toilet" onclick="callToilet()">
+                <img src="/img/toilet.png">
+                Toilet
+            </button>
+            <button class="btn btn-housekeeping" onclick="callHousekeeping()">
+                <img src="/img/HOUSE KEEPING.png">
+                Cleaning
+            </button>
+            <button class="btn btn-reset" onclick="resetState()">Reset</button>
+        </div>
+        <div class="bottomlogoHolder"><img src="/img/digi-logo.png" class="bottomlogo"></div>
+    </div>
+
+    <script src="/js/jquery.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        let currentState = 'idle';
+        const devName = (""+<%= device%>).length==1?("0"+<%= device%>):(""+<%= device%>);
+
+        // BED-NUMBERED CALLING UNIT  ->  /bed/01
+        // This page shows the BED number only. The Room/Ward column on the
+        // Beds tab is ignored here, so an unconfigured room can never leak
+        // onto the screen.
+        const PAGE_MODE = 'bed';
+
+        let bedList;
+        let options;
+
+        // true while this page is showing the "wrong page for this bed"
+        // lock screen - the call buttons are hidden while it is set.
+        let pageLocked = false;
+
+        // The scheduled reminder currently ringing on THIS bed, if any.
+        // It is independent of currentState: a patient can have a nurse
+        // call and a reminder up at the same time, and clearing one must
+        // not clear the other on screen.
+        let activeReminder = null;
+
+        function padDevice(d) {
+            return ((""+d).length === 1) ? ("0"+d) : (""+d);
+        }
+
+        function hideAllAnimations() {
+            $('#idleAnimation').addClass('hidden');
+            $('#nurseHeart').removeClass('active');
+            $('#emergencyAnimation').removeClass('active');
+            $('#pantryAnimation').removeClass('active');
+            $('#housekeepingAnimation').removeClass('active');
+        }
+
+        function setIdleState() {
+            currentState = 'idle';
+            hideAllAnimations();
+            $('#idleAnimation').removeClass('hidden');
+            $('#messagePrimary').text('');
+            $('#messageSecondary').text('');
+        }
+
+        // ---- reminders ------------------------------------------------
+        function renderReminder() {
+            const box = $('#reminderBox');
+
+            if (!activeReminder) {
+                box.removeClass('active');
+                $('.btn-reset').removeClass('needs-reset');
+                return;
+            }
+
+            const r = activeReminder;
+            const unitWord = (options && options.unitText) ? options.unitText : 'Bed';
+            const roomWord = (options && options.sectionText) ? options.sectionText : 'Room';
+
+            box.css('--rem-color', r.color || '#7c3aed').addClass('active');
+
+            if (r.image) $('#reminderImg').attr('src', '/img/' + r.image).show();
+            else         $('#reminderImg').hide().removeAttr('src');
+
+            $('#reminderText').text(r.text || '');
+
+            const bits = [];
+            if (r.bed)  bits.push(unitWord + ' ' + r.bed);
+            if (r.room) bits.push(roomWord + ' ' + r.room);
+            if (r.time) bits.push('Scheduled ' + r.time);
+            // Spelled out because a nurse who has just cleared a toilet
+            // call needs to know why this panel is still here.
+            bits.push('Press Reset to clear');
+            $('#reminderMeta').text(bits.join('  ·  '));
+
+            // Reset is the only control that stops it, so highlight it.
+            $('.btn-reset').addClass('needs-reset');
+        }
+
+        function loadActiveReminder() {
+            $.getJSON('/reminders/active')
+                .done(function (rows) {
+                    activeReminder = (rows || []).find(function (r) {
+                        return padDevice(r.device) === devName;
+                    }) || null;
+                    renderReminder();
+                })
+                .fail(function () { /* not fatal - the panel just stays hidden */ });
+        }
+
+        function triggerEmergency() {
+            currentState = 'emergency';
+            hideAllAnimations();
+            $('#emergencyAnimation').addClass('active');
+            $('#messagePrimary').text('Emergency acknowledged');
+            $('#messageSecondary').text('Stay calm. Help is arriving now.');
+        }
+
+        function simulateEmergency() {
+            console.log('[v0] Emergency simulated via button click');
+            triggerEmergency();
+        }
+
+        function resetState() {
+            console.log('[v0] Reset to idle state');
+            setIdleState();
+            // The reminder panel is NOT cleared here. One press clears one
+            // thing: if a call was active this press clears the call and
+            // the reminder keeps ringing, so the panel has to stay until
+            // the server says it was actually cleared (it sends
+            // 'reminderUpdate' with cleared:true when it was).
+            emitCall('reset');
+        }
+
+        function emitCall(type, shouldEmit = true) {
+            if (!shouldEmit) return;
+            console.log(`[v0] Call emitted: ${type}`);
+            let url;
+            if(type==="nurse"){
+                url = "call"
+            }
+            else if(type==="reset"){
+                url="reset"
+            }
+            else if(type==="toilet"){
+                url="extra1"
+            }
+            else if(type==="housekeeping"){
+                url="extra2"
+            }
+            else if(type==="pantry"){
+                url="extra3"
+            }
+            console.log(devName)
+            if(url){
+                $.ajax({
+                    url: `/${url}/` + devName,
+                    type: 'PUT',
+                    success: function() {
+                        console.log('Call request sent');
+                    },
+                    error: function(xhr) {
+                        console.error('Call error:', xhr.status);
+                    }
+                });
+            }
+        }
+
+        function socketListeners() {
+            const socket = io();
+
+            socket.on('deviceUpdate', function(data) {
+                const incomingDevice = padDevice(data.device);
+
+                if (incomingDevice !== devName) return;
+
+                if (data.status === 0) {
+                    setIdleState();
+                } else if (data.status === 1) {
+                    if (currentState === 'idle') {
+                        currentState = 'nurse';
+                        hideAllAnimations();
+                        $('#nurseHeart').addClass('active');
+                        $('#messagePrimary').text('Nurse has been notified');
+                        $('#messageSecondary').text('Help is on the way');
+                    }
+                } else if (data.status === 2) {
+                    if (currentState === 'idle') {
+                        currentState = 'toilet';
+                        hideAllAnimations();
+                        $('#housekeepingAnimation').addClass('active');
+                        $('#messagePrimary').text('Need help in Toilet?');
+                        $('#messageSecondary').text('Please relax, help is on the way');
+                    }
+                } else if (data.status === 3) {
+                    if (currentState === 'idle') {
+                        currentState = 'housekeeping';
+                        hideAllAnimations();
+                        $('#housekeepingAnimation').addClass('active');
+                        $('#messagePrimary').text('Housekeeping notified');
+                        $('#messageSecondary').text("We'll be there shortly");
+                    }
+                } else if (data.status === 4) {
+                    if (currentState === 'idle') {
+                        currentState = 'pantry';
+                        hideAllAnimations();
+                        $('#pantryAnimation').addClass('active');
+                        $('#messagePrimary').text('Pantry has been informed');
+                        $('#messageSecondary').text('Food is being prepared');
+                    }
+                } else if (data.status === 5) {
+                    triggerEmergency();
+                }
+            });
+
+            // A scheduled reminder started, or was reset. Only this bed's
+            // reminders are of interest here.
+            socket.on('reminderUpdate', function (data) {
+                if (!data || padDevice(data.device) !== devName) return;
+                if (data.cleared || data.status === 0) activeReminder = null;
+                else activeReminder = data;
+                renderReminder();
+            });
+
+            // Re-sent by the server every 30 seconds until reset. The panel
+            // is already up; this just keeps it in step if the page was
+            // opened after the reminder fired.
+            socket.on('reminderAnnounce', function (data) {
+                if (!data || padDevice(data.device) !== devName) return;
+                activeReminder = data;
+                renderReminder();
+            });
+
+            // A bed renamed on the settings page updates the heading live,
+            // instead of waiting for somebody to reload the unit.
+            socket.on('bedsUpdate', function (beds) {
+                if (!Array.isArray(beds)) return;
+                bedList = beds;
+                if (options) renderHeading();
+            });
+        }
+
+        // ---- lock ------------------------------------------------------
+        // The server already refuses to open the wrong page for a bed, but
+        // the Room/Ward can be changed on the settings page while a unit is
+        // left running. 'bedsUpdate' re-runs renderHeading(), so the unit
+        // locks itself instead of sitting there with a stale label.
+        function lockPage(msg, goodUrl) {
+            $('.bed-number').text('Not available');
+            $('.room-number').hide().text('');
+            $('#idleAnimation').addClass('hidden');
+            $('#messagePrimary').text(msg);
+            $('#messageSecondary').text(goodUrl ? ('Open ' + goodUrl + ' on this unit instead') : '');
+            $('.controls').hide();
+            $('#reminderBox').removeClass('active');
+            pageLocked = true;
+        }
+
+        function unlockPage() {
+            if (!pageLocked) return;
+            $('.controls').show();
+            $('#idleAnimation').removeClass('hidden');
+            $('#messagePrimary').text('');
+            $('#messageSecondary').text('');
+            pageLocked = false;
+        }
+
+        // ---- heading --------------------------------------------------
+        // This page belongs to beds with NO Room/Ward assigned. Nothing is
+        // hardcoded: the bed number comes from the Beds tab.
+        function renderHeading() {
+            const found = bedList ? bedList.find(item => item.device == devName) : null;
+            const $bed  = $('.bed-number');
+            const $room = $('.room-number');
+
+            $room.hide().text('');           // never used on a bed unit
+
+            if (!found) {                    // device not in the bed list
+                lockPage('This bed is not in the configuration', '');
+                return;
+            }
+
+            const roomVal = (found.section !== undefined && found.section !== null)
+                          ? String(found.section).trim() : '';
+
+            // A Room/Ward was assigned after this page was opened - this bed
+            // now belongs to the room page.
+            if (roomVal) {
+                lockPage('A Room/Ward has been assigned to this bed', '/room/' + devName);
+                return;
+            }
+
+            unlockPage();
+
+            const unitWord = (options && options.unitText)  ? options.unitText
+                           : ((options && options.unitName) ? options.unitName : 'Bed');
+            const bedVal = (found.room !== undefined && found.room !== null)
+                         ? String(found.room).trim() : '';
+
+            $bed.text(bedVal ? `${unitWord} ${bedVal}` : '');
+        }
+
+        function renderPage(){
+            renderHeading();
+
+            if(options.extraText1) $('.btn-toilet').find('img').attr('src', `/img/${options.extraIcon1}`);
+            if(options.extraText1) $('.btn-toilet').contents().filter(function(){ return this.nodeType === 3; }).last().replaceWith(options.extraText1);
+
+            if(options.extraText2) $('.btn-housekeeping').find('img').attr('src', `/img/${options.extraIcon2}`);
+            if(options.extraText2) $('.btn-housekeeping').contents().filter(function(){ return this.nodeType === 3; }).last().replaceWith(options.extraText2);
+
+            if(options.extraText3) $('.btn-pantry').find('img').attr('src', `/img/${options.extraIcon3}`);
+            if(options.extraText3) $('.btn-pantry').contents().filter(function(){ return this.nodeType === 3; }).last().replaceWith(options.extraText3);
+        }
+        function callNurseUI() {
+            if (currentState !== 'idle') return;
+            currentState = 'nurse';
+            hideAllAnimations();
+            $('#nurseHeart').addClass('active');
+            $('#messagePrimary').text('Nurse has been notified');
+            $('#messageSecondary').text('Help is on the way');
+        }
+        function callNurse() { callNurseUI(); emitCall('nurse'); }
+
+        function callToiletUI() {
+            if (currentState !== 'idle') return;
+            currentState = 'toilet';
+            hideAllAnimations();
+            $('#housekeepingAnimation').addClass('active');
+            $('#messagePrimary').text('Need help in Toilet?');
+            $('#messageSecondary').text('Please relax, help is on the way');
+        }
+        function callToilet() { callToiletUI(); emitCall('toilet'); }
+
+        function callHousekeepingUI() {
+            if (currentState !== 'idle') return;
+            currentState = 'housekeeping';
+            hideAllAnimations();
+            $('#housekeepingAnimation').addClass('active');
+            $('#messagePrimary').text('Housekeeping notified');
+            $('#messageSecondary').text("We'll be there shortly");
+        }
+        function callHousekeeping() { callHousekeepingUI(); emitCall('housekeeping'); }
+
+        function callPantryUI() {
+            if (currentState !== 'idle') return;
+            currentState = 'pantry';
+            hideAllAnimations();
+            $('#pantryAnimation').addClass('active');
+            $('#messagePrimary').text('Pantry has been informed');
+            $('#messageSecondary').text('Food is being prepared');
+        }
+        function callPantry() { callPantryUI(); emitCall('pantry'); }
+        function fetchBeds() {
+            $.get('/beds', function(beds) {
+                bedList = beds;
+                $.get('/options', function(data) {
+                    options = data;
+                    renderPage();
+
+                    const found = bedList.find(item => item.device == devName);
+                    if (found && found.status !== 0) {
+                        currentState = 'idle';
+                        if (found.status === 1)      callNurseUI();
+                        else if (found.status === 2) callToiletUI();
+                        else if (found.status === 3) callHousekeepingUI();
+                        else if (found.status === 4) callPantryUI();
+                        else if (found.status === 5) triggerEmergency();
+                    }
+
+                    // Options are loaded now, so the reminder panel can use
+                    // the configured Bed/Room wording.
+                    loadActiveReminder();
+                });
+            });
+        }
+
+        $(document).ready(function() {
+            const appear = <%= appear%>;
+            if(!appear){
+                $('.btn-pantry').hide();
+                $('.btn-housekeeping').hide();
+            }
+            console.log(`[v0] Nurse Calling Unit initialized for ${devName} (mode=${PAGE_MODE})`);
+            fetchBeds();
+            setIdleState();
+            socketListeners();
+        });
+    </script>
+</body>
+</html>

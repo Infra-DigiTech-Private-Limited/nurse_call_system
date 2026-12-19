@@ -1,0 +1,9 @@
+#@lxpanel --profile LXDE-pi
+#@pcmanfm --desktop --profile LXDE-pi
+#@xscreensaver -no-splash
+@xsetroot -solid black
+@xset s off
+@xset -dpms
+@xset s noblank
+@feh --bg-scale /usr/share/plymouth/themes/pix/splash.png
+@chromium-browser --autoplay-policy=no-user-gesture-required --incognito --kiosk file:///home/digitech/WIFI_NCS/display/start.html

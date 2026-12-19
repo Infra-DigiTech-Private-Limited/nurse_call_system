@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kiosk Caller</title>
+    <link rel="stylesheet" href="css/caller.css">
+    <script src="js/jquery.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="js/caller.js" defer></script>
+</head>
+<body>
+    <div class="container">
+        <div class="token-lists">
+            <div class="upcoming-tokens">
+                <h2>Appointment<span id="appointmentNo"></span></h2>
+                <ul id="appointment-list"></ul>
+            </div>
+            <div class="current-tokens">
+                <h2>Walk-in<span id="walkinNo"></span></h2>
+                <ul id="walkin-list"></ul>
+            </div>
+        </div>
+        <button id="next-button">Next</button>
+    </div>
+</body>
+</html>

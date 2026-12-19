@@ -1,0 +1,14 @@
+[Unit]
+Description=CU Manager MQTT-HTTPS Bridge Service
+After=network.target
+
+[Service]
+User=digitech
+WorkingDirectory=/home/digitech/WIFI_NCS/wifi-bridge
+ExecStart=/usr/bin/python /home/digitech/WIFI_NCS/wifi-bridge/main.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

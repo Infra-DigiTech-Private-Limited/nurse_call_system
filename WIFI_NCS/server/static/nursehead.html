@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nurse Head Dashboard</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="js/jquery.js"></script>
+    <script src="js/socket.io.js"></script>
+    <style>
+        /* =============================================================
+           Palette - blue is the primary colour of the whole screen, and
+           each call type keeps its own accent so a nurse head can tell
+           them apart at a glance from across the station.
+
+           NOTE: no color-mix() anywhere. The Chromium build shipped on
+           Raspberry Pi OS Bullseye does not support it and every tinted
+           background would silently fall back to transparent. Plain
+           rgba()/hex only, so this page renders correctly on old and new
+           browsers alike.
+           ============================================================= */
+        :root {
+            /* blues - the primary family */
+            --blue-900: #0b2452;
+            --blue-800: #123a7a;
+            --blue-700: #1b4fa8;
+            --blue-600: #2563eb;
+            --blue-500: #3b82f6;
+            --blue-100: #dbe7fb;
+            --blue-050: #f1f6fd;
+
+            --bg:          #eff3fa;
+            --surface:     #ffffff;
+            --surface-alt: #f6f9fe;
+            --line:        #dfe8f5;
+            --line-strong: #c9d8ee;
+            --ink:         #0f2340;
+            --ink-soft:    #35507a;
+            --muted:       #64809c;
+
+            /* call-type accents */
+            --regular:   #d97706;   /* nurse call   - amber  */
+            --toilet:    #0891b2;   /* toilet       - cyan   */
+            --extra:     #059669;   /* housekeeping - green  */
+            --pantry:    #7c3aed;   /* pantry       - violet */
+            --emergency: #e11d48;   /* emergency    - rose   */
+            --overdue:   #ea580c;   /* not reset    - orange */
+            --ok:        #16a34a;
+
+            --radius-lg: 18px;
+            --radius-md: 12px;
+            --radius-sm: 8px;
+
+            --font-display: ui-monospace, "SF Mono", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+            --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            background: var(--bg);
+            background-image:
+                radial-gradient(900px 420px at 88% -12%, #dfeaff 0%, rgba(223,234,255,0) 62%),
+                radial-gradient(700px 380px at 2% 6%, #e6eeff 0%, rgba(230,238,255,0) 58%);
+            background-attachment: fixed;
+            color: var(--ink);
+            font-family: var(--font-body);
+            min-height: 100vh;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .shell { max-width: 1400px; margin: 0 auto; padding: 18px 16px 34px; }
+
+        /* =================== HEADER =================== */
+        .app-header {
+            position: relative;
+            overflow: hidden;
+            background: linear-gradient(135deg, var(--blue-900) 0%, var(--blue-700) 52%, var(--blue-600) 100%);
+            border-radius: var(--radius-lg);
+            padding: 22px 26px;
+            margin-bottom: 18px;
+            color: #fff;
+            box-shadow: 0 12px 28px rgba(11, 36, 82, .22);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+        /* soft light sweep, keeps the big blue block from looking flat */
+        .app-header::after {
+            content: '';
+            position: absolute;
+            top: -140px; right: -90px;
+            width: 420px; height: 420px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, .07);
+            pointer-events: none;
+        }
+
+        .brand { position: relative; z-index: 1; display: flex; align-items: center; gap: 16px; min-width: 260px; }
+        .brand__mark {
+            width: 48px; height: 48px;
+            flex: none;
+            border-radius: 14px;
+            background: rgba(255, 255, 255, .14);
+            border: 1px solid rgba(255, 255, 255, .24);
+            display: grid; place-items: center;
+            font-size: 1.45rem;
+            line-height: 1;
+        }
+        .brand__eyebrow {
+            display: block;
+            font-size: .7rem;
+            font-weight: 700;
+            letter-spacing: .16em;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, .68);
+            margin-bottom: 2px;
+        }
+        .brand__title {
+            margin: 0;
+            font-size: clamp(1.25rem, 2.4vw, 1.7rem);
+            font-weight: 700;
+            letter-spacing: -.01em;
+            color: #fff;
+        }
+        .brand__meta {
+            display: flex; align-items: center; gap: 8px;
+            flex-wrap: wrap;
+            margin-top: 9px;
+        }
+
+        .chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 4px 12px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, .13);
+            border: 1px solid rgba(255, 255, 255, .22);
+            font-size: .73rem;
+            font-weight: 600;
+            color: rgba(255, 255, 255, .82);
+            letter-spacing: .02em;
+            white-space: nowrap;
+        }
+        .chip strong { color: #fff; font-weight: 800; }
+        .chip .dot {
+            width: 7px; height: 7px; border-radius: 50%;
+            background: #4ade80;
+            box-shadow: 0 0 0 3px rgba(74, 222, 128, .25);
+            flex: none;
+        }
+        .chip.offline { background: rgba(225, 29, 72, .28); border-color: rgba(255, 190, 205, .5); }
+        .chip.offline .dot { background: #fda4af; box-shadow: 0 0 0 3px rgba(253, 164, 175, .25); }
+        .clock { font-family: var(--font-display); font-variant-numeric: tabular-nums; }
+
+        /* -------- stat tiles (inside the blue header) -------- */
+        .stats { position: relative; z-index: 1; display: flex; gap: 10px; flex-wrap: wrap; }
+        .stat {
+            position: relative;
+            overflow: hidden;
+            min-width: 118px;
+            padding: 12px 18px 11px;
+            border-radius: var(--radius-md);
+            background: rgba(255, 255, 255, .11);
+            border: 1px solid rgba(255, 255, 255, .18);
+            text-align: center;
+        }
+        .stat::before {
+            content: '';
+            position: absolute;
+            left: 0; right: 0; top: 0;
+            height: 3px;
+            background: var(--accent, #fff);
+        }
+        .stat.is-called    { --accent: #93c5fd; }
+        .stat.is-emergency { --accent: #fb7185; }
+        .stat.is-overdue   { --accent: #fb923c; }
+
+        .stat__value {
+            font-family: var(--font-display);
+            font-size: 1.7rem;
+            font-weight: 700;
+            line-height: 1.05;
+            color: #fff;
+            font-variant-numeric: tabular-nums;
+        }
+        .stat__label {
+            margin-top: 3px;
+            font-size: .66rem;
+            font-weight: 700;
+            letter-spacing: .09em;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, .68);
+            white-space: nowrap;
+        }
+        /* the two that matter get a brighter label when non-zero */
+        .stat.is-emergency.hot .stat__value { color: #ffe4e9; }
+
+        /* =================== TABLE PANEL =================== */
+        .panel {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: var(--radius-lg);
+            box-shadow: 0 4px 16px rgba(15, 35, 64, .06);
+            overflow: hidden;
+        }
+        .panel__head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            padding: 15px 20px;
+            background: var(--blue-050);
+            border-bottom: 1px solid var(--line);
+        }
+        .panel__title {
+            display: flex; align-items: center; gap: 9px;
+            margin: 0;
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--blue-900);
+        }
+        .panel__title::before {
+            content: '';
+            width: 4px; height: 18px;
+            border-radius: 2px;
+            background: var(--blue-600);
+        }
+        .panel__note { font-size: .79rem; color: var(--ink-soft); }
+
+        /* .table beats a bare `table` selector, so Bootstrap's 1rem bottom
+           margin has to be cleared on the class - otherwise a white strip
+           sits between the last row and the legend. */
+        table, .table { margin-bottom: 0; }
+        thead th {
+            background: #fff;
+            color: var(--muted);
+            font-size: .7rem;
+            font-weight: 700;
+            letter-spacing: .08em;
+            text-transform: uppercase;
+            border-bottom: 2px solid var(--line) !important;
+            padding: 12px 16px;
+            white-space: nowrap;
+        }
+        tbody td {
+            padding: 14px 16px;
+            border-bottom: 1px solid var(--line);
+            vertical-align: middle;
+            color: var(--ink);
+            background: transparent;
+        }
+        /* The colour bar down the left of a row. It goes on the first cell,
+           not the <tr>: an inset shadow on the row itself is painted behind
+           the cells and disappears the moment a cell has its own background
+           (which the overdue and emergency rows do). */
+        tbody tr td:first-child { box-shadow: inset 4px 0 0 var(--blue-100); }
+        tbody tr:last-child td { border-bottom: none; }
+        .table-hover > tbody > tr:hover > * { background-color: var(--surface-alt); }
+
+        .sortable-header { cursor: pointer; transition: background-color .15s ease, color .15s ease; user-select: none; }
+        .sortable-header:hover { background-color: var(--blue-050); color: var(--blue-700); }
+        .sort-icon { margin-left: 5px; font-size: .75em; opacity: .3; }
+        .sortable-header.is-sorted { color: var(--blue-700); }
+        .sortable-header.is-sorted .sort-icon { opacity: 1; }
+
+        .bed-name { font-weight: 700; font-size: 1.02rem; letter-spacing: -.01em; }
+        .bed-sub  { font-size: .72rem; color: var(--muted); margin-top: 1px; white-space: nowrap; }
+        .ward { color: var(--ink-soft); font-weight: 500; }
+
+        /* -------- call-type pill -------- */
+        .pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: .78rem;
+            font-weight: 700;
+            letter-spacing: .01em;
+            color: var(--pill-color, var(--regular));
+            border: 1.5px solid currentColor;
+            background: #fff;
+            white-space: nowrap;
+        }
+        .pill::before {
+            content: '';
+            width: 7px; height: 7px;
+            border-radius: 50%;
+            background: currentColor;
+            flex: none;
+        }
+
+        /* -------- waiting time -------- */
+        .duration {
+            font-family: var(--font-display);
+            font-variant-numeric: tabular-nums;
+            font-weight: 700;
+            font-size: 1.06rem;
+            color: var(--ink);
+        }
+        .badge-overdue {
+            margin-left: 10px;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 9px;
+            border-radius: var(--radius-sm);
+            background: #fff1e5;
+            color: #c2410c;
+            font-size: .66rem;
+            font-weight: 800;
+            letter-spacing: .05em;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+        .called-at { font-family: var(--font-display); font-size: .85rem; color: var(--muted); }
+
+        /* -------- row states -------- */
+        tr.row-overdue td { background: #fffaf5; }
+        tr.row-overdue td:first-child { box-shadow: inset 4px 0 0 var(--overdue); }
+        tr.row-overdue .duration { color: #c2410c; }
+
+        @keyframes emergencyFlash {
+            0%   { background-color: #fef3f5; }
+            50%  { background-color: #fbdae1; }
+            100% { background-color: #fef3f5; }
+        }
+        tr.row-emergency td { animation: emergencyFlash 1.5s ease-in-out infinite; }
+        tr.row-emergency td:first-child { box-shadow: inset 4px 0 0 var(--emergency); }
+        tr.row-emergency .duration { color: #be123c; }
+
+        @keyframes rowIn {
+            from { opacity: 0; transform: translateY(-6px); }
+            to   { opacity: 1; transform: none; }
+        }
+        tr.row-new { animation: rowIn .35s ease; }
+        @media (prefers-reduced-motion: reduce) {
+            tr.row-emergency td, tr.row-new { animation: none; }
+        }
+
+        /* -------- empty state -------- */
+        .empty { padding: 58px 20px; text-align: center; color: var(--muted); }
+        .empty__mark {
+            width: 58px; height: 58px;
+            margin: 0 auto 14px;
+            border-radius: 50%;
+            display: grid; place-items: center;
+            background: #e7f7ee;
+            color: var(--ok);
+            font-size: 1.6rem;
+            border: 1px solid #c9ebd8;
+        }
+        .empty__title { font-weight: 700; color: var(--ink); margin-bottom: 4px; font-size: 1rem; }
+
+        /* -------- legend -------- */
+        .legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px 18px;
+            align-items: center;
+            padding: 13px 20px;
+            border-top: 1px solid var(--line);
+            background: var(--surface-alt);
+            font-size: .74rem;
+            color: var(--muted);
+            font-weight: 600;
+        }
+        .legend__item { display: inline-flex; align-items: center; gap: 7px; }
+        .legend__swatch { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+
+        @media (max-width: 700px) {
+            .shell { padding: 12px 10px 26px; }
+            .app-header { padding: 17px 16px; }
+            .brand { min-width: 0; gap: 12px; }
+            .brand__mark { width: 40px; height: 40px; font-size: 1.2rem; }
+            .stats { width: 100%; }
+            .stat { flex: 1 1 44%; min-width: 0; padding: 10px 12px; }
+            .stat__value { font-size: 1.4rem; }
+            thead th, tbody td { padding: 11px 12px; }
+            .hide-sm { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="shell">
+
+        <header class="app-header">
+            <div class="brand">
+                <div class="brand__mark" aria-hidden="true">
+                    <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="#ffffff"
+                         stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+                        <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+                    </svg>
+                </div>
+                <div>
+                    <span class="brand__eyebrow" id="siteName">Nurse Calling System</span>
+                    <h1 class="brand__title">Nurse Head Dashboard</h1>
+                    <div class="brand__meta">
+                        <span class="chip" id="connChip"><span class="dot"></span> <span id="connText">Live</span></span>
+                        <span class="chip">Shows after <strong id="thresholdChip">2 min</strong></span>
+                        <span class="chip">Not reset after <strong id="notResetChip">5 min</strong></span>
+                        <span class="chip clock" id="clock">--:--:--</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="stats">
+                <div class="stat is-called">
+                    <div class="stat__value" id="statCalled">0</div>
+                    <div class="stat__label">Called Beds</div>
+                </div>
+                <div class="stat is-emergency" id="statEmergencyCard">
+                    <div class="stat__value" id="statEmergency">0</div>
+                    <div class="stat__label">Emergency</div>
+                </div>
+                <div class="stat is-overdue">
+                    <div class="stat__value" id="statNotReset">0</div>
+                    <div class="stat__label">Not Reset</div>
+                </div>
+            </div>
+        </header>
+
+        <div class="panel">
+            <div class="panel__head">
+                <h2 class="panel__title">Called Beds</h2>
+                <span class="panel__note" id="panelNote">Showing calls open longer than 2 min</span>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-hover align-middle" id="bedTable">
+                    <thead>
+                        <tr>
+                            <th class="sortable-header" data-sort="bed">Bed <span class="sort-icon">▼</span></th>
+                            <th class="sortable-header hide-sm" data-sort="section">Room / Ward <span class="sort-icon">▼</span></th>
+                            <th class="sortable-header" data-sort="status">Call Type <span class="sort-icon">▼</span></th>
+                            <th class="sortable-header" data-sort="timer">Waiting <span class="sort-icon">▼</span></th>
+                            <th class="sortable-header hide-sm" data-sort="called">Called At <span class="sort-icon">▼</span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="bedTableBody"></tbody>
+                </table>
+            </div>
+
+            <div class="empty" id="emptyState">
+                <div class="empty__mark">&#10003;</div>
+                <div class="empty__title">No beds to show</div>
+                <div id="emptyNote">Every call so far has been reset within the set time.</div>
+            </div>
+
+            <div class="legend">
+                <span class="legend__item"><span class="legend__swatch" style="background:#d97706"></span> Nurse Call</span>
+                <span class="legend__item"><span class="legend__swatch" style="background:#0891b2"></span> Toilet</span>
+                <span class="legend__item"><span class="legend__swatch" style="background:#059669"></span> House Keeping</span>
+                <span class="legend__item"><span class="legend__swatch" style="background:#7c3aed"></span> Pantry</span>
+                <span class="legend__item"><span class="legend__swatch" style="background:#e11d48"></span> Emergency</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    $(document).ready(function () {
+
+        // =================================================================
+        // Nurse Head Dashboard
+        //
+        // Two separate times, both set on the settings page (Options tab):
+        //
+        //   1. "Escalation time"        (e.g. 2 min) - a bed appears in this
+        //      table only once its call has been open that long. Calls
+        //      answered and reset sooner never show up here at all.
+        //   2. "Not-reset warning"      (e.g. 5 min) - a call already listed
+        //      is then marked NOT RESET in orange once it passes this,
+        //      longer, time.
+        //
+        // So a call is listed at 2 minutes and only flagged overdue at 5.
+        //
+        // The waiting time is measured from the moment the call was really
+        // made: it comes with the socket event, and on a page reload it is
+        // read back from the server (GET /beds returns callStart), so
+        // refreshing the browser no longer restarts every timer at 00:00.
+        // =================================================================
+
+        var socket = io();
+
+        var DEFAULT_THRESHOLD_MIN = 2;    // when a call is listed here
+        var DEFAULT_NOTRESET_MIN  = 5;    // when a listed call is flagged overdue
+        var thresholdSec = DEFAULT_THRESHOLD_MIN * 60;
+        var notResetSec  = DEFAULT_NOTRESET_MIN * 60;
+        var emergencyNow = true;          // emergencies skip the waiting period
+        var opts = {};
+
+        // device -> { device, bed, section, status, startMs, row }
+        var calls = {};
+
+        var sortConfig = { key: 'timer', direction: 'desc' };
+        var $body = $('#bedTableBody');
+        var $empty = $('#emptyState');
+
+        // ---------- labels ----------
+        function statusInfo(status) {
+            switch (Number(status)) {
+                case 1: return { text: 'Nurse Call',                          color: '--regular' };
+                case 2: return { text: opts.extraText1 || 'Toilet',           color: '--toilet' };
+                case 3: return { text: opts.extraText2 || 'House Keeping',    color: '--extra' };
+                case 4: return { text: opts.extraText3 || 'Pantry',           color: '--pantry' };
+                case 5: return { text: (opts.emergencyText || 'Emergency').toUpperCase(), color: '--emergency' };
+                case 6: return { text: opts.extraText4 || 'Extra Call',       color: '--extra' };
+                default: return { text: 'Call', color: '--regular' };
+            }
+        }
+
+        function formatTime(sec) {
+            sec = Math.max(0, Math.floor(sec));
+            var h = Math.floor(sec / 3600);
+            var m = Math.floor((sec % 3600) / 60);
+            var s = sec % 60;
+            var pad = function (n) { return String(n).padStart(2, '0'); };
+            return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : pad(m) + ':' + pad(s);
+        }
+
+        function clockText(ms) {
+            var d = new Date(ms);
+            var pad = function (n) { return String(n).padStart(2, '0'); };
+            return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+        }
+
+        // ---------- options ----------
+        function applyOptions(data) {
+            opts = data || {};
+
+            var mins = parseFloat(opts.escalationTime);
+            if (!isFinite(mins) || mins < 0) mins = DEFAULT_THRESHOLD_MIN;
+            thresholdSec = Math.round(mins * 60);
+
+            var nrMins = parseFloat(opts.notResetTime);
+            if (!isFinite(nrMins) || nrMins < 0) nrMins = DEFAULT_NOTRESET_MIN;
+            notResetSec = Math.round(nrMins * 60);
+
+            emergencyNow = (opts.escalationEmergencyNow === undefined)
+                ? true : !!opts.escalationEmergencyNow;
+
+            if (opts.title) $('#siteName').text(opts.title);
+
+            var label = mins + ' min';
+            var nrLabel = nrMins + ' min';
+            $('#thresholdChip').text(mins === 0 ? 'immediately' : label);
+            $('#notResetChip').text(nrLabel);
+            $('#panelNote').text(
+                (mins === 0 ? 'Showing every open call' : 'Showing calls open longer than ' + label) +
+                ' · marked NOT RESET after ' + nrLabel);
+            $('#emptyNote').text(mins === 0
+                ? 'No bed has an open call right now.'
+                : 'Every call so far has been reset within ' + label + '.');
+
+            render(true);
+        }
+
+        function loadOptions() {
+            $.getJSON('options')
+                .done(applyOptions)
+                .fail(function () { applyOptions({}); });
+        }
+
+        socket.on('optionsUpdate', applyOptions);
+
+        // ---------- connection indicator ----------
+        socket.on('connect', function () {
+            $('#connChip').removeClass('offline');
+            $('#connText').text('Live');
+            loadOptions();
+            loadActiveCalls();
+        });
+        socket.on('disconnect', function () {
+            $('#connChip').addClass('offline');
+            $('#connText').text('Disconnected');
+        });
+
+        // ---------- row building ----------
+        function buildRow(call) {
+            var info = statusInfo(call.status);
+
+            var $row = $('<tr>')
+                .attr('id', 'call-' + call.device)
+                .addClass('row-new');
+
+            var $bed = $('<td>').append(
+                $('<div>').addClass('bed-name').text(call.bed || call.device),
+                $('<div>').addClass('bed-sub').text('Device ' + call.device)
+            );
+
+            var $section = $('<td>').addClass('hide-sm').append(
+                $('<span>').addClass('ward').text(call.section || '—')
+            );
+
+            var $status = $('<td>').append(
+                $('<span>').addClass('pill')
+                    .css('--pill-color', 'var(' + info.color + ')')
+                    .text(info.text)
+            );
+
+            var $timer = $('<td>').addClass('timer-cell');
+
+            var $called = $('<td>').addClass('hide-sm').append(
+                $('<span>').addClass('called-at').text(clockText(call.startMs))
+            );
+
+            $row.append($bed, $section, $status, $timer, $called);
+            setTimeout(function () { $row.removeClass('row-new'); }, 400);
+            return $row;
+        }
+
+        function sortValue(call, key) {
+            switch (key) {
+                case 'timer':   return Date.now() - call.startMs;
+                case 'called':  return call.startMs;
+                case 'status':  return Number(call.status);
+                case 'section': return String(call.section || '').toLowerCase();
+                default:        return String(call.bed || '').toLowerCase();
+            }
+        }
+
+        function sortRows() {
+            var visible = Object.keys(calls)
+                .map(function (k) { return calls[k]; })
+                .filter(function (c) { return !!c.row; });
+
+            visible.sort(function (a, b) {
+                var av = sortValue(a, sortConfig.key);
+                var bv = sortValue(b, sortConfig.key);
+                var cmp = (typeof av === 'number')
+                    ? av - bv
+                    : String(av).localeCompare(String(bv));
+                return sortConfig.direction === 'asc' ? cmp : -cmp;
+            });
+
+            visible.forEach(function (c) { $body.append(c.row); });
+        }
+
+        // ---------- main render tick ----------
+        function render(forceSort) {
+            var now = Date.now();
+            var needSort = !!forceSort;
+            var shown = 0, emergencies = 0, notReset = 0;
+
+            Object.keys(calls).forEach(function (device) {
+                var call = calls[device];
+                var elapsed = Math.floor((now - call.startMs) / 1000);
+                var isEmergency = Number(call.status) === 5;
+                var show = (elapsed >= thresholdSec) || (isEmergency && emergencyNow);
+
+                if (show && !call.row) {
+                    call.row = buildRow(call);
+                    $body.append(call.row);
+                    needSort = true;
+                } else if (!show && call.row) {
+                    call.row.remove();
+                    call.row = null;
+                    needSort = true;
+                }
+
+                if (!show) return;      // still inside its waiting period
+
+                shown++;
+                if (isEmergency) emergencies++;
+
+                // The NOT RESET flag uses its own, longer time - a call is
+                // listed at the escalation time but only marked overdue here.
+                var overdue = elapsed >= notResetSec;
+                if (overdue) notReset++;
+
+                call.row.toggleClass('row-overdue', overdue && !isEmergency);
+                call.row.toggleClass('row-emergency', isEmergency);
+
+                var $cell = call.row.find('.timer-cell').empty();
+                $cell.append($('<span>').addClass('duration').text(formatTime(elapsed)));
+                if (overdue) {
+                    $cell.append($('<span>').addClass('badge-overdue').html('&#9888; Call not attend'));
+                }
+            });
+
+            if (needSort) sortRows();
+
+            $('#statCalled').text(shown);
+            $('#statEmergency').text(emergencies);
+            $('#statNotReset').text(notReset);
+            $('#statEmergencyCard').toggleClass('hot', emergencies > 0);
+            $empty.toggle(shown === 0);
+            $('#clock').text(clockText(now));
+        }
+
+        setInterval(render, 1000);
+
+        // ---------- live events ----------
+        socket.on('deviceUpdate', function (data) {
+            if (!data) return;
+            var device = String(data.device);
+            if (!device || device === 'undefined') return;
+
+            if (Number(data.status) > 0) {
+                var existing = calls[device];
+                // The server sends callStart (unix seconds) with every new
+                // call; fall back to the browser clock if an older backend
+                // is still running.
+                var startMs = data.callStart ? Number(data.callStart) * 1000 : Date.now();
+                calls[device] = {
+                    device: device,
+                    bed: data.bed || (existing && existing.bed) || device,
+                    section: data.section || (existing && existing.section) || '',
+                    status: Number(data.status),
+                    // A call that escalates (nurse call -> emergency) keeps its
+                    // ORIGINAL start time, so the waiting time shown is how long
+                    // the patient has actually been waiting.
+                    startMs: existing ? existing.startMs : startMs,
+                    row: null
+                };
+                if (existing && existing.row) {
+                    existing.row.remove();      // rebuilt with the new call type
+                }
+            } else if (calls[device]) {
+                if (calls[device].row) calls[device].row.remove();
+                delete calls[device];
+            }
+
+            render(true);
+        });
+
+        socket.on('bedsUpdate', function () { loadActiveCalls(); });
+
+        // ---------- initial load ----------
+        // GET /beds reports live status and, for active calls, callStart
+        // (unix seconds) so the timers survive a page refresh.
+        function loadActiveCalls() {
+            $.getJSON('beds')
+                .done(function (beds) {
+                    var seen = {};
+                    (beds || []).forEach(function (b) {
+                        if (Number(b.status) > 0) {
+                            var device = String(b.device);
+                            seen[device] = true;
+                            var existing = calls[device];
+                            var startMs = b.callStart
+                                ? Number(b.callStart) * 1000
+                                : (existing ? existing.startMs : Date.now());
+                            calls[device] = {
+                                device: device,
+                                bed: b.room || device,
+                                section: b.section || '',
+                                status: Number(b.status),
+                                startMs: startMs,
+                                row: existing ? existing.row : null
+                            };
+                        }
+                    });
+                    // drop anything that was reset while this page was away
+                    Object.keys(calls).forEach(function (device) {
+                        if (!seen[device]) {
+                            if (calls[device].row) calls[device].row.remove();
+                            delete calls[device];
+                        }
+                    });
+                    render(true);
+                })
+                .fail(function () {
+                    console.error('Could not load current bed status.');
+                });
+        }
+
+        // ---------- sorting ----------
+        $('.sortable-header').on('click', function () {
+            var key = $(this).data('sort');
+            if (sortConfig.key === key) {
+                sortConfig.direction = sortConfig.direction === 'asc' ? 'desc' : 'asc';
+            } else {
+                sortConfig.key = key;
+                sortConfig.direction = (key === 'timer' || key === 'called') ? 'desc' : 'asc';
+            }
+            $('.sortable-header').removeClass('is-sorted').find('.sort-icon').text('▼');
+            $(this).addClass('is-sorted').find('.sort-icon')
+                   .text(sortConfig.direction === 'asc' ? '▲' : '▼');
+            sortRows();
+        });
+        $('.sortable-header[data-sort="timer"]').addClass('is-sorted');
+
+        loadOptions();
+        loadActiveCalls();
+        render(true);
+
+        // Safety net: re-read the real state every 60s in case a socket
+        // event was missed while the browser was asleep or the network
+        // dropped without the socket noticing.
+        setInterval(loadActiveCalls, 60000);
+    });
+    </script>
+</body>
+</html>

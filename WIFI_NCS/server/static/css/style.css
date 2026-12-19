@@ -1,0 +1,97 @@
+body {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    margin: 0;
+    background-color: #eee;
+}
+
+.top {
+    flex: 1;
+    background-color: #ff6600; /* Primary blue color */
+    display: flex;
+    align-items: center;
+    padding: 10px;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2); /* Horizontal offset, vertical offset, blur radius, color */
+}
+
+.navbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    color: white;
+}
+.navbar img{
+    width: 5vw;
+}
+.logo {
+    height: 50px; /* Adjust based on your logo size */
+    margin-right: 15px;
+}
+
+.navbar h1 {
+    margin: 0;
+    font-size: 8vh;
+}
+
+.main {
+    flex: 9;
+    padding: 20px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+.card-container {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr); /* 5 columns */
+    grid-gap: 20px; /* Space between cards */
+    width: 100%; /* Full width */
+    height: 100%;
+}
+
+.card {
+    background-color: white;
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    padding: 1vw;
+    text-align: center;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+}
+
+.card h2 {
+    font-size: 4vh;
+    margin: 0 0 10px 0;
+}
+
+.card p {
+    margin: 5px 0;
+    font-size: 6vh;
+}
+
+
+.latest{
+    background-color: #2000d3; /* Light */
+    color: white;
+}
+
+.printer-card{
+    background-color: blue;
+    color: white;
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    padding: 1vw;
+    text-align: center;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+}
+
+.printer-card h2 {
+    font-size: 4vh;
+    margin: 0 0 10px 0;
+}
+
+.printer-card p {
+    margin: 5px 0;
+    font-size: 6vh;
+}

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Starting Application...</title>
+    <style>
+        body, html {
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            background-color: #ffffff; /* White background to match the reference */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+        
+        img {
+            max-width: 100%; /* Prevents the image from getting oversized */
+            max-height: 100%;
+            object-fit: contain; /* Keeps the exact original proportions */
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Sourcing the image exactly as requested -->
+    <img id="logo" src="splash.png" alt="Infra Digitech Logo">
+
+    <script>
+        // Wait 3 seconds showing the logo, then redirect to your main app
+        setTimeout(function() {
+            window.location.href = "http://localhost:8001";
+        }, 3000);
+    </script>
+
+</body>
+</html>

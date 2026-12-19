@@ -1,0 +1,51 @@
+#!/bin/bash
+# =====================================================================
+#  ncs  -  one command to look after the Wi-Fi Nurse Call System
+#
+#    ncs status          is everything running?
+#    ncs restart         restart the server and the Wi-Fi bridge
+#    ncs stop | start    stop / start both
+#    ncs logs            live log of the Wi-Fi bridge (calls coming in, Ctrl+C to stop)
+#    ncs logs server     live log of the server
+#    ncs help            this text
+# =====================================================================
+NCS_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+SERVER=nodeuimanager.service
+BRIDGE=cumanager.service
+URL=http://localhost:8001
+
+green() { printf '\033[32m%s\033[0m\n' "$*"; }
+red()   { printf '\033[31m%s\033[0m\n' "$*"; }
+bold()  { printf '\033[1m%s\033[0m\n' "$*"; }
+
+show_status() {
+  bold "Wi-Fi Nurse Call System  ($NCS_DIR)"
+  for s in "$SERVER:Server (display, report, settings)" "$BRIDGE:Wi-Fi bridge (calling units -> server)" "mosquitto.service:MQTT broker (Wi-Fi units connect here, port 1883)"; do
+    unit="${s%%:*}"; name="${s#*:}"
+    if systemctl is-active --quiet "$unit"; then green "  running   $name"; else red "  STOPPED   $name   -> ncs logs"; fi
+  done
+  code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "$URL/")
+  if [ "$code" = "200" ]; then green "  ok        Web pages answer at $URL"; else red "  NO ANSWER Web pages at $URL (code $code)"; fi
+  ip=$(hostname -I 2>/dev/null | awk '{print $1}'); host=$(hostname)
+  echo
+  echo "  Display:        http://${ip:-<pi-ip>}:8001/"
+  echo "  Report:         http://${ip:-<pi-ip>}:8001/report.html"
+  echo "  Settings:       http://${ip:-<pi-ip>}:8001/settings"
+  echo "  User settings:  http://${ip:-<pi-ip>}:8001/usersettings"
+  echo "  Head nurse:     http://${ip:-<pi-ip>}:8001/nursehead      Mini: /mini.html   Tablet: /tablet   Dash: /dash.html"
+  echo "  Reminders:      http://${ip:-<pi-ip>}:8001/reminders-page"
+  echo "  Bed caller:     http://${ip:-<pi-ip>}:8001/bed/01         Room caller: /room/01"
+  echo "  No router? Laptop + LAN cable:  http://$host.local:8001/report.html"
+}
+
+case "${1:-status}" in
+  status)  show_status ;;
+  restart) sudo systemctl restart mosquitto "$SERVER" "$BRIDGE"; echo "restarting..."; sleep 6; show_status ;;
+  stop)    sudo systemctl stop "$BRIDGE" "$SERVER"; echo "stopped" ;;
+  start)   sudo systemctl start "$SERVER" "$BRIDGE"; sleep 6; show_status ;;
+  logs)
+    if [ "${2:-}" = "server" ]; then sudo journalctl -u "$SERVER" -f -n 30
+    else sudo journalctl -u "$BRIDGE" -f -n 30; fi ;;
+  help|-h|--help) sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "unknown command: $1"; sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

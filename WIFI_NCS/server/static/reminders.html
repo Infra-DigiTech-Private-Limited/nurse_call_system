@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reminders - Nurse Calling System</title>
+    <script src="js/jquery.js"></script>
+    <script src="js/socket.io.js"></script>
+    <style>
+        /* No color-mix() anywhere: the Chromium on Raspberry Pi OS Bullseye
+           does not support it and every tinted surface would come out
+           transparent on the Pi itself. Plain rgba()/hex only. */
+        :root {
+            --blue-900: #0b2452;
+            --blue-700: #1b4fa8;
+            --blue-600: #2563eb;
+            --blue-050: #f1f6fd;
+            --blue-100: #dbe7fb;
+
+            --bg:      #eff3fa;
+            --surface: #ffffff;
+            --line:    #dfe8f5;
+            --ink:     #0f2340;
+            --ink-soft:#35507a;
+            --muted:   #64809c;
+            --ok:      #16a34a;
+            --danger:  #e11d48;
+            --warn:    #ea580c;
+
+            --radius-lg: 18px;
+            --radius-md: 12px;
+            --radius-sm: 8px;
+
+            --font-display: ui-monospace, "SF Mono", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+            --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        }
+
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: var(--font-body);
+            background: var(--bg);
+            background-image:
+                radial-gradient(900px 420px at 90% -10%, #e2ecff 0%, rgba(226,236,255,0) 62%);
+            background-attachment: fixed;
+            color: var(--ink);
+            min-height: 100vh;
+            -webkit-font-smoothing: antialiased;
+        }
+        .shell { max-width: 1200px; margin: 0 auto; padding: 18px 16px 40px; }
+
+        /* ---------------- header ---------------- */
+        .app-header {
+            position: relative;
+            overflow: hidden;
+            background: linear-gradient(135deg, var(--blue-900) 0%, var(--blue-700) 55%, var(--blue-600) 100%);
+            border-radius: var(--radius-lg);
+            padding: 20px 24px;
+            margin-bottom: 18px;
+            color: #fff;
+            box-shadow: 0 12px 28px rgba(11, 36, 82, .20);
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 16px; flex-wrap: wrap;
+        }
+        .app-header::after {
+            content: ''; position: absolute; top: -150px; right: -80px;
+            width: 420px; height: 420px; border-radius: 50%;
+            background: rgba(255,255,255,.07); pointer-events: none;
+        }
+        .brand { position: relative; z-index: 1; display: flex; align-items: center; gap: 14px; }
+        .brand__mark {
+            width: 46px; height: 46px; flex: none; border-radius: 13px;
+            background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.24);
+            display: grid; place-items: center;
+        }
+        .brand__eyebrow {
+            display: block; font-size: .7rem; font-weight: 700; letter-spacing: .16em;
+            text-transform: uppercase; color: rgba(255,255,255,.68); margin-bottom: 2px;
+        }
+        .brand__title { margin: 0; font-size: clamp(1.2rem,2.4vw,1.6rem); font-weight: 700; }
+        .header-links { position: relative; z-index: 1; display: flex; gap: 8px; flex-wrap: wrap; }
+        .header-links a {
+            display: inline-flex; align-items: center; padding: 7px 14px;
+            border-radius: 999px; text-decoration: none;
+            background: rgba(255,255,255,.13); border: 1px solid rgba(255,255,255,.22);
+            color: rgba(255,255,255,.9); font-size: .8rem; font-weight: 700;
+        }
+        .header-links a:hover { background: rgba(255,255,255,.22); color: #fff; }
+
+        /* ---------------- panels ---------------- */
+        .panel {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: var(--radius-lg);
+            box-shadow: 0 4px 14px rgba(15,35,64,.06);
+            overflow: hidden;
+            margin-bottom: 18px;
+        }
+        .panel__head {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 12px; flex-wrap: wrap;
+            padding: 15px 20px;
+            background: var(--blue-050);
+            border-bottom: 1px solid var(--line);
+        }
+        .panel__title {
+            display: flex; align-items: center; gap: 9px;
+            margin: 0; font-size: 1rem; font-weight: 700; color: var(--blue-900);
+        }
+        .panel__title::before {
+            content: ''; width: 4px; height: 18px; border-radius: 2px; background: var(--blue-600);
+        }
+        .panel__note { font-size: .79rem; color: var(--ink-soft); }
+        .panel__tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .panel__body { padding: 20px; }
+
+        /* ---------------- form ---------------- */
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+            gap: 16px;
+        }
+        .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+        .field > label {
+            font-size: .72rem; font-weight: 700; letter-spacing: .07em;
+            text-transform: uppercase; color: var(--muted);
+        }
+        .field .hint { font-size: .74rem; color: var(--muted); }
+        input[type="text"], input[type="time"], select, textarea {
+            width: 100%;
+            padding: 10px 12px;
+            font-size: .95rem;
+            font-family: inherit;
+            color: var(--ink);
+            background: #fff;
+            border: 1px solid #c9d8ee;
+            border-radius: var(--radius-sm);
+        }
+        input:focus, select:focus, textarea:focus {
+            outline: none; border-color: var(--blue-600);
+            box-shadow: 0 0 0 3px rgba(37,99,235,.14);
+        }
+        input[type="time"] { font-family: var(--font-display); font-weight: 700; }
+        textarea { resize: vertical; min-height: 74px; }
+
+        .with-btn { display: flex; gap: 8px; align-items: center; }
+        .with-btn select { flex: 1; }
+
+        /* The two pickers that also drive the list below get a faint tint,
+           so it is obvious at a glance that they are doing two jobs. */
+        .field.is-picker > label::after {
+            content: ' · also filters the list';
+            font-weight: 700;
+            letter-spacing: .04em;
+            text-transform: none;
+            color: var(--blue-600);
+        }
+
+        .swatches { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+        .swatch {
+            width: 30px; height: 30px; border-radius: 8px; cursor: pointer;
+            border: 2px solid transparent; padding: 0;
+        }
+        .swatch.is-picked { border-color: var(--ink); box-shadow: 0 0 0 2px #fff inset; }
+        input[type="color"] {
+            width: 46px; height: 34px; padding: 2px; cursor: pointer;
+            border: 1px solid #c9d8ee; border-radius: var(--radius-sm); background: #fff;
+        }
+
+        .thumb {
+            width: 46px; height: 46px; flex: none;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--line);
+            background: var(--blue-050);
+            object-fit: contain; padding: 4px;
+        }
+
+        /* ---------------- buttons ---------------- */
+        .btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+            padding: 10px 18px; border-radius: var(--radius-sm);
+            font-size: .9rem; font-weight: 700; font-family: inherit;
+            cursor: pointer; border: 1px solid transparent; white-space: nowrap;
+        }
+        .btn-primary { background: var(--blue-600); border-color: var(--blue-600); color: #fff; }
+        .btn-primary:hover { background: var(--blue-700); border-color: var(--blue-700); }
+        .btn-ghost { background: #fff; border-color: #c9d8ee; color: var(--blue-700); }
+        .btn-ghost:hover { background: var(--blue-050); border-color: var(--blue-600); }
+        .btn-danger { background: #fff; border-color: #f6b8c6; color: var(--danger); }
+        .btn-danger:hover { background: #fff1f4; }
+        .btn-sm { padding: 6px 12px; font-size: .8rem; }
+        .btn:disabled { opacity: .55; cursor: not-allowed; }
+        .form-actions {
+            display: flex; gap: 10px; flex-wrap: wrap;
+            margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line);
+        }
+
+        /* ---------------- table ---------------- */
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; }
+        thead th {
+            background: #fff; color: var(--muted);
+            font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+            text-align: left; padding: 12px 16px;
+            border-bottom: 2px solid var(--line); white-space: nowrap;
+        }
+        tbody td {
+            padding: 12px 16px; border-bottom: 1px solid var(--line);
+            vertical-align: middle; font-size: .9rem;
+        }
+        tbody tr:last-child td { border-bottom: none; }
+        tbody tr:hover td { background: #f8fbff; }
+        tbody tr td:first-child { box-shadow: inset 4px 0 0 var(--row-color, var(--blue-100)); }
+        tr.is-off td { opacity: .55; }
+
+        .rem-text { font-weight: 700; }
+        .rem-bed  { font-family: var(--font-display); font-weight: 700; }
+        .rem-time {
+            font-family: var(--font-display); font-weight: 700; font-size: 1rem;
+            font-variant-numeric: tabular-nums;
+        }
+        .tag {
+            display: inline-flex; align-items: center; gap: 5px;
+            padding: 3px 10px; border-radius: 999px;
+            font-size: .72rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
+        }
+        .tag-on  { background: #e7f7ee; color: var(--ok); }
+        .tag-off { background: #eef2f7; color: var(--muted); }
+        .tag-ringing { background: #fff1e5; color: #c2410c; }
+        .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+        .empty { padding: 46px 20px; text-align: center; color: var(--muted); }
+        .empty__title { font-weight: 700; color: var(--ink); margin-bottom: 4px; }
+
+        /* ---------------- toast ---------------- */
+        #toast {
+            position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+            padding: 12px 22px; border-radius: 999px;
+            background: var(--ink); color: #fff;
+            font-size: .88rem; font-weight: 600;
+            box-shadow: 0 10px 26px rgba(15,35,64,.3);
+            display: none; z-index: 50; max-width: 90vw; text-align: center;
+        }
+        #toast.err { background: var(--danger); }
+
+        @media (max-width: 700px) {
+            .shell { padding: 12px 10px 30px; }
+            .app-header { padding: 16px; }
+            thead th, tbody td { padding: 10px 12px; }
+            .hide-sm { display: none; }
+        }
+    </style>
+</head>
+<body>
+<div class="shell">
+
+    <header class="app-header">
+        <div class="brand">
+            <div class="brand__mark" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff"
+                     stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M5 3L2 6"/><path d="M19 3l3 3"/>
+                </svg>
+            </div>
+            <div>
+                <span class="brand__eyebrow" id="siteName">Nurse Calling System</span>
+                <h1 class="brand__title">Reminders</h1>
+            </div>
+        </div>
+        <div class="header-links">
+            <a href="/">Display</a>
+            <a href="/nursehead">Nurse Head</a>
+            <a href="/settings">Settings</a>
+        </div>
+    </header>
+
+    <!-- ============ add / edit ============ -->
+    <div class="panel">
+        <div class="panel__head">
+            <h2 class="panel__title" id="formTitle">Add a reminder</h2>
+            <span class="panel__note">Fires every day at the set time and repeats every 30 seconds until the calling unit is reset.</span>
+        </div>
+        <div class="panel__body">
+            <form id="remForm" autocomplete="off">
+                <input type="hidden" id="remId">
+
+                <div class="grid">
+                    <div class="field" style="grid-column: 1 / -1;">
+                        <label for="remText">Reminder text</label>
+                        <textarea id="remText" placeholder="e.g. Medicine reminder — 2 tablets after food"></textarea>
+                        <span class="hint">Shown in large type on the display card.</span>
+                    </div>
+
+                    <!-- ============================================================
+                         ROOM / WARD  and  BED
+                         These two pickers do BOTH jobs, which is why the separate
+                         Filters card that used to sit below the form is gone:
+
+                           - they choose the bed a new reminder is attached to, and
+                           - they filter the Saved reminders table underneath.
+
+                         The option set matches the report page exactly:
+                           All        - every bed, assigned to a room or not
+                           All Rooms  - only beds that have a Room/Ward set
+                           Nil        - only beds with no Room/Ward set
+                           <a room>   - only that room's beds
+
+                         Leave Bed on "All beds" to browse the whole list; pick a
+                         specific bed when you actually want to save a reminder.
+                         ============================================================ -->
+                    <div class="field is-picker">
+                        <label for="remRoom">Room / Ward</label>
+                        <select id="remRoom"></select>
+                        <span class="hint">Narrows the bed list and the table below.</span>
+                    </div>
+
+                    <div class="field is-picker">
+                        <label for="remBed">Bed</label>
+                        <select id="remBed"></select>
+                        <span class="hint" id="bedHint">&nbsp;</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="remTime">Announce at</label>
+                        <input type="time" id="remTime" value="09:00">
+                        <span class="hint">24-hour clock, every day.</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="remVoice">Voice file</label>
+                        <div class="with-btn">
+                            <select id="remVoice"><option value="">-- none --</option></select>
+                            <button type="button" class="btn btn-ghost btn-sm" id="playVoice">Play</button>
+                        </div>
+                        <span class="hint">Played first, then the bed number — same as a normal call.</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="remImage">Card image</label>
+                        <div class="with-btn">
+                            <select id="remImage"><option value="">-- none --</option></select>
+                            <img id="imagePreview" class="thumb" alt="">
+                        </div>
+                        <span class="hint">Any picture uploaded on the Settings &rsaquo; Manage Images tab.</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="remColor">Card colour</label>
+                        <div class="swatches">
+                            <input type="color" id="remColor" value="#7c3aed">
+                            <button type="button" class="swatch" data-color="#7c3aed" style="background:#7c3aed"></button>
+                            <button type="button" class="swatch" data-color="#2563eb" style="background:#2563eb"></button>
+                            <button type="button" class="swatch" data-color="#0891b2" style="background:#0891b2"></button>
+                            <button type="button" class="swatch" data-color="#059669" style="background:#059669"></button>
+                            <button type="button" class="swatch" data-color="#d97706" style="background:#d97706"></button>
+                            <button type="button" class="swatch" data-color="#e11d48" style="background:#e11d48"></button>
+                        </div>
+                        <span class="hint">Used for the card edge and label on the display board.</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="remEnabled">Active</label>
+                        <div class="with-btn">
+                            <input type="checkbox" id="remEnabled" checked style="width:20px;height:20px;">
+                            <span class="hint" style="margin:0;">Uncheck to keep the reminder but stop it firing.</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary" id="saveBtn">Save reminder</button>
+                    <button type="button" class="btn btn-ghost" id="cancelEdit" style="display:none;">Cancel edit</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ============ list ============ -->
+    <div class="panel">
+        <div class="panel__head">
+            <h2 class="panel__title">Saved reminders</h2>
+            <div class="panel__tools">
+                <span class="panel__note" id="listNote">&nbsp;</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="showAll">Show all</button>
+            </div>
+        </div>
+
+        <div class="table-wrap">
+            <table id="remTable">
+                <thead>
+                    <tr>
+                        <th>Reminder</th>
+                        <th>Bed</th>
+                        <th class="hide-sm">Room / Ward</th>
+                        <th>Time</th>
+                        <th class="hide-sm">Voice</th>
+                        <th class="hide-sm">Image</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="remBody"></tbody>
+            </table>
+        </div>
+
+        <div class="empty" id="emptyState">
+            <div class="empty__title">No reminders yet</div>
+            <div>Add one above and it will appear here.</div>
+        </div>
+    </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+$(document).ready(function () {
+
+    // =================================================================
+    // Reminders admin page
+    //
+    // A reminder is text tied to one bed that fires at a set time every
+    // day. When it fires the display board shows a card (text, bed, room,
+    // image, colour) and announces the chosen voice file followed by the
+    // bed number, repeating every 30 seconds until the nurse presses Reset
+    // ON THE CALLING UNIT. That is deliberately the only way to stop it,
+    // so this page has no "stop" button.
+    //
+    // FILTERING
+    // ---------
+    // There is no separate Filters card any more. The Room/Ward and Bed
+    // pickers at the top of the Add-a-reminder form do both jobs: they
+    // choose the bed for a new reminder AND filter the Saved reminders
+    // table below. Their option sets match the report page exactly:
+    //
+    //   Room/Ward:  All (__ALL__)  - every bed, assigned or not
+    //               All Rooms ('') - only beds with a Room/Ward set
+    //               Nil (__NIL__)  - only beds with NO Room/Ward set
+    //               <room name>    - only that room's beds
+    //
+    //   Bed:        All beds ('')  - no bed filter (cannot be saved)
+    //               <a bed>        - that bed only, and the bed a new
+    //                                reminder will be attached to
+    //
+    // "Show all" next to the table resets both pickers back to All.
+    // =================================================================
+
+    var beds = [];         // GET /beds
+    var voices = [];       // GET /getVoices
+    var images = [];       // GET /getImages
+    var list = [];         // GET /reminders
+    var active = {};       // device -> reminder currently ringing
+    var opts = {};
+
+    // Sentinel values for the Room/Ward picker - chosen so they can never
+    // collide with a real room/ward name typed in Settings > Beds.
+    var NIL_ROOM = '__NIL__';
+    var ALL_ROOM_DATA = '__ALL__';
+
+    var editingId = null;
+
+    var socket = io();
+
+    // ---------- helpers ----------
+    function esc(s) {
+        return String(s === undefined || s === null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function toast(msg, isError) {
+        var $t = $('#toast').text(msg).toggleClass('err', !!isError).fadeIn(140);
+        clearTimeout(window.__toastTimer);
+        window.__toastTimer = setTimeout(function () { $t.fadeOut(220); }, 2600);
+    }
+
+    function bedLabel(b) {
+        var name = b.room || ('Device ' + b.device);
+        return b.section ? (name + '  ·  ' + b.section) : name;
+    }
+
+    function bedByDevice(device) {
+        return beds.find(function (b) { return String(b.device) === String(device); });
+    }
+
+    function roomsList() {
+        var set = {};
+        beds.forEach(function (b) {
+            var s = (b.section || '').trim();
+            if (s) set[s] = true;
+        });
+        return Object.keys(set).sort(function (a, b) {
+            return String(a).localeCompare(String(b), undefined, { numeric: true });
+        });
+    }
+
+    // The two pickers ARE the filter state, so read them rather than
+    // keeping a second copy that could drift out of step.
+    function currentRoom() { return $('#remRoom').val(); }
+    function currentBed()  { return $('#remBed').val(); }
+
+    // ---------- dropdown population ----------
+    // Which beds belong under the currently selected room - the same rules
+    // the report page's bedsMatchingRoomFilter() uses.
+    function bedsMatchingRoomFilter(room) {
+        if (room === undefined) room = currentRoom();
+        if (room === ALL_ROOM_DATA) return beds;
+        if (room === NIL_ROOM) {
+            return beds.filter(function (b) { return !(b.section && String(b.section).trim() !== ''); });
+        }
+        if (room) {
+            return beds.filter(function (b) { return String(b.section || '').trim() === room; });
+        }
+        // "All Rooms" - only beds that have a room/ward assigned.
+        return beds.filter(function (b) { return b.section && String(b.section).trim() !== ''; });
+    }
+
+    // Room/Ward picker: All / All Rooms / Nil / every real room.
+    function fillRoomSelect(keepValue) {
+        var $sel = $('#remRoom');
+        var current = keepValue !== undefined ? keepValue : $sel.val();
+        var rooms = roomsList();
+
+        $sel.empty()
+            .append($('<option>').val(ALL_ROOM_DATA).text('All'))
+            .append($('<option>').val('').text('All Rooms'))
+            .append($('<option>').val(NIL_ROOM).text('Nil (Room not assigned)'));
+        rooms.forEach(function (r) { $sel.append($('<option>').val(r).text(r)); });
+
+        if (current === ALL_ROOM_DATA || current === NIL_ROOM || current === '' ||
+            (current && rooms.indexOf(current) !== -1)) {
+            $sel.val(current);
+        } else {
+            $sel.val(ALL_ROOM_DATA);
+        }
+    }
+
+    // Bed picker: "All beds" plus every bed allowed by the room above.
+    // The option VALUE is the device id, because that is what a reminder
+    // is actually saved against - the bed name is only the label.
+    function fillBedSelect(keepValue) {
+        var $sel = $('#remBed');
+        var current = keepValue !== undefined ? keepValue : $sel.val();
+        var matching = bedsMatchingRoomFilter().slice();
+
+        matching.sort(function (a, b) {
+            return String(a.room || '').localeCompare(String(b.room || ''), undefined, { numeric: true });
+        });
+
+        $sel.empty().append($('<option>').val('').text('All beds'));
+        matching.forEach(function (b) {
+            $sel.append($('<option>').val(b.device).text(bedLabel(b)));
+        });
+
+        if (current && matching.some(function (b) { return String(b.device) === String(current); })) {
+            $sel.val(current);
+        } else {
+            $sel.val('');
+        }
+    }
+
+    function updateBedHint() {
+        var room = currentRoom();
+        var bed  = currentBed();
+        if (bed) {
+            $('#bedHint').text('New reminders are saved to this bed.');
+        } else if (room === ALL_ROOM_DATA) {
+            $('#bedHint').text('Pick a bed to save a reminder to it.');
+        } else if (room === NIL_ROOM) {
+            $('#bedHint').text('Showing beds with no room/ward assigned.');
+        } else if (room) {
+            $('#bedHint').text('Showing beds in ' + room + '.');
+        } else {
+            $('#bedHint').text('Showing beds that have a room/ward assigned.');
+        }
+    }
+
+    function fillMediaSelects() {
+        var $v = $('#remVoice'), curV = $v.val();
+        $v.empty().append($('<option>').val('').text('-- none --'));
+        voices.forEach(function (f) { $v.append($('<option>').val(f).text(f)); });
+        if (curV) $v.val(curV);
+
+        var $i = $('#remImage'), curI = $i.val();
+        $i.empty().append($('<option>').val('').text('-- none --'));
+        images.forEach(function (f) { $i.append($('<option>').val(f).text(f)); });
+        if (curI) $i.val(curI);
+        updateImagePreview();
+    }
+
+    function updateImagePreview() {
+        var f = $('#remImage').val();
+        if (f) $('#imagePreview').attr('src', 'img/' + f).show();
+        else   $('#imagePreview').removeAttr('src').hide();
+    }
+
+    // ---------- the table ----------
+    // Same rules as the report page's applyFilters(): the Bed picker
+    // narrows to one device, and Room/Ward follows the
+    // __ALL__ / __NIL__ / room / "All Rooms" rules above.
+    function visibleList() {
+        var bedQ  = currentBed();
+        var roomQ = currentRoom();
+
+        return list.filter(function (r) {
+            if (bedQ && String(r.device) !== String(bedQ)) return false;
+
+            var b = bedByDevice(r.device);
+            var section = b ? String(b.section || '').trim() : String(r.room || '').trim();
+
+            if (roomQ === ALL_ROOM_DATA) {
+                // include everything
+            } else if (roomQ === NIL_ROOM) {
+                if (section !== '') return false;
+            } else if (roomQ) {
+                if (section !== roomQ) return false;
+            } else {
+                // "All Rooms" - only beds with a room/ward assigned.
+                if (section === '') return false;
+            }
+            return true;
+        });
+    }
+
+    function renderTable() {
+        var rows = visibleList().slice().sort(function (a, b) {
+            return String(a.time).localeCompare(String(b.time));
+        });
+
+        var $body = $('#remBody').empty();
+        $('#emptyState').toggle(rows.length === 0);
+
+        var filtered = (rows.length !== list.length);
+        $('#listNote').text(
+            list.length
+                ? (rows.length + ' of ' + list.length + ' reminder' + (list.length === 1 ? '' : 's') + ' shown')
+                : '');
+        $('#showAll').toggle(filtered);
+
+        if (list.length && rows.length === 0) {
+            $('#emptyState').find('.empty__title').text('Nothing matches these pickers');
+            $('#emptyState').find('div').last().text('Press "Show all" to see every reminder again.');
+        } else {
+            $('#emptyState').find('.empty__title').text('No reminders yet');
+            $('#emptyState').find('div').last().text('Add one above and it will appear here.');
+        }
+
+        rows.forEach(function (r) {
+            var b = bedByDevice(r.device);
+            var bedName  = b ? (b.room || r.bed) : (r.bed || '—');
+            var roomName = b ? (b.section || r.room) : (r.room || '');
+            var ringing  = active[r.device] && active[r.device].id === r.id;
+
+            var statusTag = ringing
+                ? '<span class="tag tag-ringing">Ringing</span>'
+                : (r.enabled ? '<span class="tag tag-on">Active</span>'
+                             : '<span class="tag tag-off">Off</span>');
+
+            var $tr = $('<tr>')
+                .toggleClass('is-off', !r.enabled)
+                .css('--row-color', r.color || '#7c3aed');
+
+            $tr.append(
+                $('<td>').append($('<div>').addClass('rem-text').text(r.text)),
+                $('<td>').append($('<span>').addClass('rem-bed').text(bedName)),
+                $('<td>').addClass('hide-sm').text(roomName || '—'),
+                $('<td>').append($('<span>').addClass('rem-time').text(r.time)),
+                $('<td>').addClass('hide-sm').text(r.voice || '—'),
+                $('<td>').addClass('hide-sm').html(
+                    r.image ? '<img class="thumb" src="img/' + esc(r.image) + '" alt="">' : '—'),
+                $('<td>').html(statusTag),
+                $('<td>').append(
+                    $('<div>').addClass('row-actions').append(
+                        $('<button>').addClass('btn btn-ghost btn-sm').text('Edit')
+                            .on('click', function () { startEdit(r.id); }),
+                        $('<button>').addClass('btn btn-ghost btn-sm').text('Test')
+                            .on('click', function () { testReminder(r.id); }),
+                        $('<button>').addClass('btn btn-danger btn-sm').text('Delete')
+                            .on('click', function () { removeReminder(r.id); })
+                    )
+                )
+            );
+
+            $body.append($tr);
+        });
+    }
+
+    // ---------- form ----------
+    // Clearing the form also puts both pickers back to "All", so the
+    // reminder just saved is visible in the table underneath rather than
+    // filtered out by whichever bed was still selected.
+    function resetForm() {
+        editingId = null;
+        $('#remId').val('');
+        $('#remText').val('');
+        fillRoomSelect(ALL_ROOM_DATA);
+        fillBedSelect('');
+        $('#remTime').val('09:00');
+        $('#remVoice').val('');
+        $('#remImage').val('');
+        $('#remColor').val('#7c3aed');
+        $('#remEnabled').prop('checked', true);
+        $('.swatch').removeClass('is-picked');
+        $('#formTitle').text('Add a reminder');
+        $('#saveBtn').text('Save reminder');
+        $('#cancelEdit').hide();
+        updateBedHint();
+        updateImagePreview();
+        renderTable();
+    }
+
+    function startEdit(id) {
+        var r = list.find(function (x) { return x.id === id; });
+        if (!r) return;
+
+        editingId = id;
+        $('#remId').val(id);
+        $('#remText').val(r.text);
+
+        // Point the pickers at this reminder's bed. A bed with no room/ward
+        // is reached through "Nil", exactly as on the report page.
+        var b = bedByDevice(r.device);
+        var room = b ? String(b.section || '').trim() : String(r.room || '').trim();
+        fillRoomSelect(room === '' ? NIL_ROOM : room);
+        fillBedSelect(r.device);
+
+        $('#remTime').val(r.time);
+        $('#remVoice').val(r.voice || '');
+        $('#remImage').val(r.image || '');
+        $('#remColor').val(r.color || '#7c3aed');
+        $('#remEnabled').prop('checked', !!r.enabled);
+        $('.swatch').removeClass('is-picked')
+            .filter('[data-color="' + (r.color || '') + '"]').addClass('is-picked');
+
+        $('#formTitle').text('Edit reminder');
+        $('#saveBtn').text('Update reminder');
+        $('#cancelEdit').show();
+        updateBedHint();
+        updateImagePreview();
+        renderTable();
+
+        $('html, body').animate({ scrollTop: 0 }, 200);
+    }
+
+    function collectForm() {
+        var device = currentBed();
+        var b = bedByDevice(device);
+        return {
+            text:    $('#remText').val(),
+            device:  device,
+            // The names are stored alongside the device id so an old
+            // reminder still reads sensibly if the bed is later removed
+            // from Settings > Beds. The server re-reads the live names for
+            // the display, so a rename is picked up automatically.
+            bed:     b ? (b.room || '') : '',
+            room:    b ? (b.section || '') : '',
+            time:    $('#remTime').val(),
+            voice:   $('#remVoice').val(),
+            image:   $('#remImage').val(),
+            color:   $('#remColor').val(),
+            enabled: $('#remEnabled').prop('checked')
+        };
+    }
+
+    $('#remForm').on('submit', function (e) {
+        e.preventDefault();
+        var data = collectForm();
+
+        if (!data.text.trim())  { toast('Please type the reminder text', true); return; }
+        // "All beds" is a browsing choice, not something a reminder can be
+        // saved against - say so plainly rather than failing at the server.
+        if (!data.device)       { toast('Pick one bed in the Bed dropdown first', true); return; }
+        if (!data.time)         { toast('Please set a time', true); return; }
+
+        var $btn = $('#saveBtn').prop('disabled', true);
+        $.ajax({
+            url: editingId ? ('reminders/' + encodeURIComponent(editingId)) : 'reminders',
+            method: editingId ? 'PUT' : 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify(data)
+        })
+        .done(function () {
+            toast(editingId ? 'Reminder updated' : 'Reminder saved');
+            resetForm();
+            loadReminders();
+        })
+        .fail(function (xhr) {
+            var msg = 'Could not save the reminder';
+            try { msg = JSON.parse(xhr.responseText).message || msg; } catch (e) {}
+            toast(msg, true);
+        })
+        .always(function () { $btn.prop('disabled', false); });
+    });
+
+    $('#cancelEdit').on('click', resetForm);
+
+    function removeReminder(id) {
+        var r = list.find(function (x) { return x.id === id; });
+        if (!r) return;
+        if (!confirm('Delete this reminder?\n\n"' + r.text + '"')) return;
+
+        $.ajax({ url: 'reminders/' + encodeURIComponent(id), method: 'DELETE' })
+            .done(function () {
+                toast('Reminder deleted');
+                if (editingId === id) resetForm();
+                loadReminders();
+            })
+            .fail(function () { toast('Could not delete the reminder', true); });
+    }
+
+    function testReminder(id) {
+        $.ajax({ url: 'reminders/' + encodeURIComponent(id) + '/test', method: 'PUT' })
+            .done(function () {
+                toast('Fired now — reset it on the calling unit to stop it');
+            })
+            .fail(function () { toast('Could not fire the reminder', true); });
+    }
+
+    // ---------- wiring ----------
+    // Changing the room rebuilds the bed list under it and re-filters the
+    // table; changing the bed just re-filters the table.
+    $('#remRoom').on('change', function () {
+        fillBedSelect('');
+        updateBedHint();
+        renderTable();
+    });
+
+    $('#remBed').on('change', function () {
+        updateBedHint();
+        renderTable();
+    });
+
+    // Puts both pickers back to "All" without touching the rest of the
+    // form, so a half-typed reminder is not lost.
+    $('#showAll').on('click', function () {
+        fillRoomSelect(ALL_ROOM_DATA);
+        fillBedSelect('');
+        updateBedHint();
+        renderTable();
+    });
+
+    $('#remImage').on('change', updateImagePreview);
+
+    $('.swatch').on('click', function () {
+        var c = $(this).data('color');
+        $('#remColor').val(c);
+        $('.swatch').removeClass('is-picked');
+        $(this).addClass('is-picked');
+    });
+
+    $('#remColor').on('input', function () {
+        var c = $(this).val();
+        $('.swatch').removeClass('is-picked').filter('[data-color="' + c + '"]').addClass('is-picked');
+    });
+
+    // Preview the chosen voice file straight from the page, so you can
+    // check it is the right recording before saving.
+    $('#playVoice').on('click', function () {
+        var f = $('#remVoice').val();
+        if (!f) { toast('Pick a voice file first', true); return; }
+        var a = new Audio('voice/' + f);
+        a.play().catch(function () { toast('Could not play that file', true); });
+    });
+
+    // ---------- loading ----------
+    function loadReminders() {
+        $.getJSON('reminders')
+            .done(function (data) { list = data || []; renderTable(); })
+            .fail(function () { toast('Could not load reminders', true); });
+    }
+
+    function loadActive() {
+        $.getJSON('reminders/active')
+            .done(function (rows) {
+                active = {};
+                (rows || []).forEach(function (r) { active[r.device] = r; });
+                renderTable();
+            })
+            .fail(function () { /* not fatal - the Ringing tag just won't show */ });
+    }
+
+    // A reminder starting or being reset anywhere updates the Ringing tag
+    // here without a page refresh.
+    socket.on('reminderUpdate', function (data) {
+        if (!data) return;
+        if (data.cleared || data.status === 0) delete active[data.device];
+        else active[data.device] = data;
+        renderTable();
+    });
+    socket.on('remindersUpdate', function (rows) {
+        if (rows) { list = rows; renderTable(); }
+    });
+    socket.on('bedsUpdate', function () { loadBeds(); });
+
+    function loadBeds() {
+        $.getJSON('beds')
+            .done(function (data) {
+                beds = data || [];
+                // Keep whatever is selected if it still exists after a bed
+                // was added or removed in Settings > Beds.
+                fillRoomSelect();
+                fillBedSelect();
+                updateBedHint();
+                renderTable();
+            })
+            .fail(function () { toast('Could not load the bed list', true); });
+    }
+
+    $.getJSON('options').done(function (o) {
+        opts = o || {};
+        if (opts.title) $('#siteName').text(opts.title);
+    });
+
+    $.when($.getJSON('getVoices'), $.getJSON('getImages'))
+        .done(function (v, i) {
+            // $.when hands back jQuery's [data, statusText, jqXHR] triple
+            // for each request; unwrap defensively so a plain array works
+            // too.
+            voices = (Array.isArray(v) && Array.isArray(v[0]) ? v[0] : v) || [];
+            images = (Array.isArray(i) && Array.isArray(i[0]) ? i[0] : i) || [];
+            fillMediaSelects();
+        })
+        .fail(function () { toast('Could not load the voice/image lists', true); });
+
+    loadBeds();
+    loadReminders();
+    loadActive();
+    resetForm();
+});
+</script>
+</body>
+</html>
